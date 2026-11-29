@@ -58,6 +58,38 @@ double g_kinds[static_cast<int>(Kind::Count) * 5];
 
 Side side_of(int s) { return s == 0 ? Side::Buy : Side::Sell; }
 
+// Attribution as a flat block of doubles (dollars, shares, counts):
+//   0..3   waterfall: edge, adverse, residual, fees
+//   4      total P&L
+//   5..    ten buckets of kAttrBucketDoubles each, in the order total, maker,
+//          taker, then one per trader type (tf::Kind order). A bucket is
+//          fills, volume, edge, adverse, fees, markout[8], markout_qty[8].
+constexpr int kAttrBucketDoubles = 5 + 2 * kAttrHorizons;
+constexpr int kAttrDoubles = 5 + (3 + kAttrKinds) * kAttrBucketDoubles;
+double g_attr[kAttrDoubles];
+
+void write_attribution(double* o, const Attribution& a) {
+  int i = 0;
+  o[i++] = a.total.edge / 100.0;
+  o[i++] = a.total.adverse / 100.0;
+  o[i++] = a.residual / 100.0;
+  o[i++] = a.total.fees / 100.0;
+  o[i++] = a.total_pnl / 100.0;
+  auto bucket = [&](const AttrBucket& b) {
+    o[i++] = static_cast<double>(b.fills);
+    o[i++] = static_cast<double>(b.volume);
+    o[i++] = b.edge / 100.0;
+    o[i++] = b.adverse / 100.0;
+    o[i++] = b.fees / 100.0;
+    for (int h = 0; h < kAttrHorizons; ++h) o[i++] = b.markout[h] / 100.0;
+    for (int h = 0; h < kAttrHorizons; ++h) o[i++] = static_cast<double>(b.markout_qty[h]);
+  };
+  bucket(a.total);
+  bucket(a.maker);
+  bucket(a.taker);
+  for (const AttrBucket& b : a.by_counterparty) bucket(b);
+}
+
 double* write_result(const Result& r) {
   g_result[0] = static_cast<double>(r.id);
   g_result[1] = static_cast<double>(r.status);
@@ -256,6 +288,13 @@ double* TF_EXPORT(tf_kinds)() {
   return g_kinds;
 }
 
+/// The live user account's trade-level attribution (see write_attribution).
+double* TF_EXPORT(tf_attribution)() {
+  write_attribution(g_attr, g_market->attribution());
+  return g_attr;
+}
+int TF_EXPORT(tf_attribution_len)() { return kAttrDoubles; }
+
 // ------------------------------------------------------------ commands ----
 
 double* TF_EXPORT(tf_limit)(int side, int price, int qty, int tif, int post_only) {
@@ -339,22 +378,18 @@ int TF_EXPORT(tf_catalog_len)() {
   return static_cast<int>(g_catalog.size());
 }
 
-/// Run one backtest. Writes a header of kBacktestHeader doubles followed by
-/// three series of n+1 samples each (equity $, position, mid $), where n is the
-/// session length in seconds. Header: n, pnl, spread, inventory, fees, sharpe,
-/// max drawdown, volume, trades, maker share, max position, time in market,
-/// markout 1s, 5s, 30s, market move, seed.
 namespace {
 
 /// Header of kBacktestHeader doubles followed by three series of n+1 samples
-/// each (equity $, position, mid $), where n is the session length in seconds.
+/// each (equity $, position, mid $), where n is the session length in seconds,
+/// and then the attribution block (see write_attribution).
 /// Header: n, pnl, spread, inventory, fees, sharpe, max drawdown, volume,
 /// trades, maker share, max position, time in market, markout 1s, 5s, 30s,
-/// market move, seed.
+/// market move, seed, attribution block length.
 double* write_backtest(const BacktestResult& r) {
   const BacktestMetrics& k = r.metrics;
   const size_t n = r.equity.size();
-  g_backtest.assign(kBacktestHeader + 3 * n, 0.0);
+  g_backtest.assign(kBacktestHeader + 3 * n + kAttrDoubles, 0.0);
   double* h = g_backtest.data();
   int i = 0;
   h[i++] = static_cast<double>(n - 1);
@@ -374,6 +409,8 @@ double* write_backtest(const BacktestResult& r) {
   h[i++] = k.markout[2];
   h[i++] = k.market_move;
   h[i++] = static_cast<double>(r.spec.seed);
+  h[i++] = kAttrDoubles;
+  write_attribution(h + kBacktestHeader + 3 * n, k.attribution);
   std::copy(r.equity.begin(), r.equity.end(), h + kBacktestHeader);
   std::copy(r.position.begin(), r.position.end(), h + kBacktestHeader + n);
   std::copy(r.mid.begin(), r.mid.end(), h + kBacktestHeader + 2 * n);

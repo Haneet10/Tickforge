@@ -487,6 +487,7 @@ BacktestResult BacktestSession::finish() {
   for (int i = 0; i < 3; ++i)
     k.markout[i] = p.markout_qty[i] ? p.markout_sum[i] / static_cast<double>(p.markout_qty[i]) : 0;
   k.market_move = r_.mid.back() - r_.mid.front();
+  k.attribution = m_.attribution();
   return r_;
 }
 

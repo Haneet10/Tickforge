@@ -191,11 +191,28 @@ Seeking backwards re-simulates from the seed rather than restoring snapshots. Th
 
 `run_backtest` used to be a single loop. It is now a `BacktestSession` that can be advanced to any time and resumed (`advance_to`), and `run_backtest` simply advances one to the end. The terminal's `tf_watch` creates the same object on the live market, and `tf_step` lets it drive the market a frame at a time. Because everything due at an instant happens in a fixed order (close the second, fire the scenario, let the strategy act) and partial steps only run the market, the session played out in the terminal is bit-for-bit the one the lab scored. A test drives every strategy through a flash crash in random slices from 1 µs to 70 ms and requires identical equity, position and mid series and identical metrics; the browser shows "same as the lab, to the cent" when a watched session ends.
 
-## 8. What this is not
+## 8. Trade-level attribution
+
+Every user fill is tagged when it happens with the counterparty's trader type and with the user's role (maker or taker), and queued for markouts at 1, 2, 5, 10, 20, 30 and 60 seconds. With d = +1 for a buy and −1 for a sell, `m₀` the mid just before the fill and `mₕ` the mid h seconds later:
+
+| Quantity | Definition | Reads as |
+|---|---|---|
+| edge | d · (m₀ − price) · qty | effective half spread: earned when passive, paid when aggressive |
+| markout(h) | d · (mₕ − price) · qty | what the fill was worth h seconds later |
+| adverse | d · (m₆₀ − m₀) · qty | price impact against the fill (realised spread minus effective spread) |
+| residual | (spread + inventory) − edge − adverse | position P&L beyond the first minute |
+
+Then `P&L = edge + adverse + residual − fees` holds exactly: `edge` is accumulated with the same operations, in the same order, as the existing spread term, and `residual` is defined as what is left. Fills younger than 60 s are marked at the current mid in the waterfall (so it closes at any instant) but are left out of the signature-plot averages until they mature. Markouts are taken on the 100 ms housekeeping tick, the same clock as the 1/5/30 s markouts in the account panel.
+
+Each horizon has its own FIFO, because entries for one horizon arrive in time order; maturing them costs O(1) per fill per horizon and needs no sorting. Attribution is reset with the account. Per-counterparty, maker/taker and total buckets each partition the same fills, which the tests check on real sessions, and two hand-worked cases (a market sell into a retail bid, a resting offer lifted by the informed trader) pin the numbers down in a market with no agents in it.
+
+The view follows the markout and signature-plot analysis in Cartea, Jaimungal and Penalva, *Algorithmic and High-Frequency Trading* (2015), ch. 4 and 10, and the effective / realised spread and price-impact decomposition used in market-quality studies such as Hendershott, Jones and Menkveld, "Does Algorithmic Trading Improve Liquidity?", *Journal of Finance* 66 (2011), and SEC Rule 605 reports.
+
+## 9. What this is not
 
 Tickforge is a simulation. The agents are simple models, not calibrated to any real stock, and the results are not evidence that any strategy would make money in a real market. Its purpose is to show the mechanics of a limit order market accurately and to make them visible.
 
-## 9. References
+## 10. References
 
 - Avellaneda, M. and Stoikov, S. (2008). High-frequency trading in a limit order book. *Quantitative Finance* 8(3).
 - Kyle, A. S. (1985). Continuous auctions and insider trading. *Econometrica* 53(6).

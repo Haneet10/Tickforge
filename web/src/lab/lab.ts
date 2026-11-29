@@ -6,6 +6,8 @@
 import { cssVar, fitCanvas, h, setText } from '../dom';
 import { BACKTEST_SCENARIOS, type BacktestRun, type BacktestSpec, type StrategyInfo } from '../engine';
 import type { SessionLog } from '../replay/log';
+import { sumAttribution } from '../attribution';
+import { AttributionView } from '../ui/attribution-view';
 import type { LabReply, LabRequest } from './worker';
 
 const SCENARIO_NAMES: Record<(typeof BACKTEST_SCENARIOS)[number], string> = {
@@ -138,7 +140,8 @@ export class Lab {
   private fan = h('canvas.lab-fan', { 'aria-label': 'Equity curves for every simulated session' });
   private fanTip = h('div.lab-tip', { hidden: true });
   private dist = h('canvas.lab-dist', { 'aria-label': 'Distribution of session profit and loss' });
-  private attrib = h('div.lab-attrib');
+  private attr = new AttributionView({ per: 'per session', emptyText: 'Run a backtest to see where the money came from' });
+  private attrKey = '';
   private board = h('tbody');
   private runBtn = h('button.btn.solid.lab-run', { type: 'button' }, 'Run backtest');
   private allBtn = h('button.btn.lab-all', { type: 'button' }, 'Compare all');
@@ -210,7 +213,11 @@ export class Lab {
     this.watchBtn.addEventListener('click', () => this.watchSeed(this.medianSeed()));
     this.dist.addEventListener('pointermove', (e) => this.hoverDist(e));
     this.dist.addEventListener('pointerleave', () => this.setHover(-1));
-    window.addEventListener('resize', () => this.opened && this.requestDraw());
+    window.addEventListener('resize', () => {
+      if (!this.opened) return;
+      this.requestDraw();
+      this.attr.request();
+    });
 
     const el = h('section.lab', { id: 'lab', 'aria-label': 'Strategy lab', tabindex: '-1', hidden: true },
       h('header.lab-top',
@@ -241,7 +248,15 @@ export class Lab {
               h('div.lab-dist-wrap', this.dist)),
             h('section.lab-card',
               h('div.lab-card-head', h('h2', 'Where the money came from'), h('span.lab-legend', 'per session, average')),
-              this.attrib)),
+              h('div.lab-wf-wrap', this.attr.waterfallEl))),
+          h('div.lab-split.lab-split-even',
+            h('section.lab-card',
+              h('div.lab-card-head', h('h2', 'Signature plot'), h('span.lab-legend.lab-legend-left', 'per share, all fills'), this.attr.modeEl),
+              h('div.lab-sig-wrap', this.attr.signatureEl),
+              h('p.hint.lab-sig-note', 'Where the mid went after each fill, against your price. A maker’s curve starts at half the spread; if it then sinks, the people filling you knew where the price was going.')),
+            h('section.lab-card',
+              h('div.lab-card-head', h('h2', 'Who you traded with'), h('span.lab-legend', 'per session, average')),
+              this.attr.counterpartyEl)),
           h('section.lab-card',
             h('div.lab-card-head', h('h2', 'Leaderboard'), h('span.lab-legend', 'same seeds for every strategy')),
             h('div.lab-board-wrap',
@@ -480,41 +495,18 @@ export class Lab {
       v.className = `lab-strat-val ${m === null ? 'dim' : toneOf(m)}`;
     });
 
-    this.renderAttribution(s);
+    this.renderAttribution(r && r.runs.length ? r : null);
     this.renderBoard();
   }
 
-  private renderAttribution(s: Summary | null): void {
-    const rows: [string, number, string][] = s
-      ? [
-          ['Spread captured', s.spread, 'Edge against the mid at the moment of each fill. Positive when you buy below and sell above it.'],
-          ['Inventory', s.inventory, 'What holding a position earned or lost as the mid moved.'],
-          ['Fees and rebates', -s.fees, 'Taker fees paid minus maker rebates earned.'],
-          ['Total', s.mean, 'Spread + inventory − fees. Exact, not an estimate.'],
-        ]
-      : [];
-    const max = Math.max(1, ...rows.map((r) => Math.abs(r[1])));
-    if (this.attrib.children.length !== 4) {
-      this.attrib.replaceChildren(...['Spread captured', 'Inventory', 'Fees and rebates', 'Total'].map((label) =>
-        h('div.lab-attr-row', h('span.lab-attr-label', label), h('div.lab-attr-track', h('i.lab-attr-bar')), h('span.lab-attr-val', '—'))));
-    }
-    [...this.attrib.children].forEach((row, i) => {
-      const bar = row.querySelector('.lab-attr-bar') as HTMLElement;
-      const val = row.querySelector('.lab-attr-val') as HTMLElement;
-      const r = rows[i];
-      (row as HTMLElement).title = r ? r[2] : '';
-      row.classList.toggle('total', i === 3);
-      if (!r) {
-        bar.style.transform = 'scaleX(0)';
-        setText(val, '—');
-        return;
-      }
-      const frac = Math.abs(r[1]) / max;
-      bar.style.transform = `scaleX(${frac.toFixed(4)})`;
-      bar.classList.toggle('neg', r[1] < 0);
-      setText(val, dollars(r[1]));
-      val.className = `lab-attr-val ${toneOf(r[1])}`;
-    });
+  private renderAttribution(r: Result | null): void {
+    // Rebuild only when the set of runs changes: summing is cheap, but the
+    // chart eases to new values and should not restart on every refresh.
+    const key = r ? `${configKey(r.config)}#${r.runs.length}#${r.params.join(',')}` : '';
+    if (key === this.attrKey) return;
+    this.attrKey = key;
+    const runs = r?.runs ?? [];
+    this.attr.set(runs.length ? sumAttribution(runs.map((x) => x.attribution)) : null, runs.length);
   }
 
   private renderBoard(): void {
@@ -897,6 +889,7 @@ export class Lab {
     if (location.hash !== '#lab') history.replaceState(null, '', '#lab');
     this.el.focus({ preventScroll: true });
     this.refreshAll();
+    this.attr.request();
   }
 
   close(): void {

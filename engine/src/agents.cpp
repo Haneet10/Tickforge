@@ -47,6 +47,7 @@ Time RetailFlow::wake(Time) {
   const double market_rate = cfg.retail_market_rate * activity;
   const double cancel_rate = cfg.retail_cancel_rate * static_cast<double>(resting_.size());
   const double total = limit_rate + market_rate + cancel_rate;
+  if (total <= 0) return 3600 * kSecond;  // retail switched off: check back later
   const Time next = static_cast<Time>(rng_.exponential(total) * kSecond) + 1;
   if (m_.halted()) return next;
 

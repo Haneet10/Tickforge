@@ -18,6 +18,7 @@ Nothing on the screen is a recording or a random walk. Every candle is built fro
 | **Run a market-making bot** | An Avellaneda-Stoikov quoting bot trades your account. A risk study replays it across 84 simulated sessions to show the trade-off between profit and risk. |
 | **Take the challenge** | Three minutes as the market maker, trading blind, with news hitting at some point. You are scored against the bot playing the same market from the same seed. |
 | **Backtest strategies** | The Strategy lab runs four strategies through dozens of simulated sessions on a background thread and shows every outcome, not one lucky run. |
+| **See where the money came from** | Every fill is tagged with who was on the other side and followed for a minute. A waterfall splits P&L into spread, adverse selection, later inventory and fees; a signature plot shows who picked you off. |
 | **Replay and share** | Every session is recorded as its seed plus your actions. Scrub back through it, send it as a link, or open any lab session and watch the strategy trade it order by order. |
 
 ![A flash crash, and who paid for it](docs/img/flash-crash.png)
@@ -50,7 +51,26 @@ $ ./build/tf_backtest --seeds 25 --scenario crash
   Book imbalance                   129      129     5.03     88   111.1      123     28475     100      0.65
 ```
 
-`tf_backtest --list` prints every strategy's parameters; `--set window=120` changes one and `--runs` prints each session's P&L split.
+`tf_backtest --list` prints every strategy's parameters; `--set window=120` changes one, `--runs` prints each session's P&L split and `--attribution` prints the fill-by-fill breakdown below.
+
+### Where the money came from
+
+![Trade-level attribution for the market maker over 25 calm sessions](docs/img/attribution.png)
+
+Every fill is tagged with the type of trader on the other side and whether you were resting (passive) or crossing the spread (aggressive), then followed for a minute. That gives three views, in the lab for a whole batch and live in the terminal's **Attribution** tab:
+
+- **A waterfall** that adds up to the cent: *spread captured* (your price against the mid at the fill), *adverse selection* (how far the mid moved against each fill in the next 60 s), *inventory later* (what the position did after that) and *fees and rebates*.
+- **A signature plot**: average markout per share from the instant of the fill out to 60 s, split by side or by counterparty. The market maker above earns about 1.4¢ a share at the fill from everyone, but a minute later its fills against the informed trader are 4.9¢ under water and its fills against retail are still 1¢ up. That gap is adverse selection, drawn.
+- **Who you traded with**: volume, edge, 60 s markout and P&L per counterparty type. In the terminal this table needs X-ray, because a real exchange never tells you who you traded with.
+
+```
+$ ./build/tf_backtest quoting --seeds 20 --attribution
+      per session: spread $70  adverse (60 s) -$63  inventory after $1  fees+rebates $10  = $18
+      markout, ticks/share        0s     1s     2s     5s    10s    20s    30s    60s
+        passive fills           1.38   0.33   0.27   0.31   0.20   0.01   0.10   0.20
+        retail                  1.42   0.37   0.38   0.58   0.65   0.71   0.79   0.86
+        informed                1.17   0.21  -0.23  -0.82  -1.73  -3.37  -3.39  -3.75
+```
 
 ## The engine
 
@@ -96,7 +116,7 @@ The result behaves like a real market in the ways that matter: spreads widen in 
 
 ## Honest accounting
 
-Your profit and loss is split exactly into three parts that always sum to the total: spread captured, inventory moves, and fees. Markouts show what the price did one, five and thirty seconds after each of your trades, which is how a trading desk tells whether the people it traded with knew more than it did.
+Your profit and loss is split exactly into three parts that always sum to the total: spread captured, inventory moves, and fees. The Attribution tab goes further and splits the inventory part into adverse selection (the minute after each fill) and everything later, with markouts from 0 to 60 seconds by side and by counterparty, which is how a trading desk tells whether the people it traded with knew more than it did. Definitions and sources are in [docs/DESIGN.md](docs/DESIGN.md#8-trade-level-attribution).
 
 ## Replays
 

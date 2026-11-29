@@ -3,6 +3,7 @@
 //   tf_backtest                               every strategy, 20 seeds, calm market
 //   tf_backtest momentum --scenario crash     one strategy through a flash crash
 //   tf_backtest meanrev --set window=120 --seeds 50
+//   tf_backtest quoting --attribution         where the money came from, fill by fill
 //   tf_backtest --list                        strategies, parameters and scenarios
 //
 // Each seed is a different ten-minute session (after five minutes of warm-up).
@@ -24,7 +25,7 @@ namespace {
 void usage() {
   std::puts(
       "usage: tf_backtest [strategy|all] [--seeds N] [--first-seed S] [--minutes M]\n"
-      "                   [--scenario NAME] [--set key=value ...] [--runs] [--list]");
+      "                   [--scenario NAME] [--set key=value ...] [--runs] [--attribution] [--list]");
 }
 
 void list() {
@@ -50,6 +51,52 @@ std::string money(double v) {
   return buf;
 }
 
+constexpr const char* kKindNames[] = {"you", "retail", "market makers", "momentum", "value", "informed",
+                                      "institution"};
+
+/// Waterfall, signature plot and counterparty table for one strategy's runs.
+void print_attribution(const std::vector<BacktestResult>& runs) {
+  Attribution sum;
+  double residual = 0;
+  for (const BacktestResult& r : runs) {
+    const Attribution& a = r.metrics.attribution;
+    sum.total.add(a.total);
+    sum.maker.add(a.maker);
+    sum.taker.add(a.taker);
+    for (int k = 0; k < kAttrKinds; ++k) sum.by_counterparty[k].add(a.by_counterparty[k]);
+    residual += a.residual;
+  }
+  const double n = static_cast<double>(runs.size()) * 100.0;  // per run, in dollars
+  std::printf("      per session: spread %s  adverse (60 s) %s  inventory after %s  fees+rebates %s  = %s\n",
+              money(sum.total.edge / n).c_str(), money(sum.total.adverse / n).c_str(), money(residual / n).c_str(),
+              money(-sum.total.fees / n).c_str(),
+              money((sum.total.edge + sum.total.adverse + residual - sum.total.fees) / n).c_str());
+  std::fputs("      markout, ticks/share   ", stdout);
+  for (Time t : kAttrHorizonTimes) std::printf("%6llds", static_cast<long long>(t / kSecond));
+  std::puts("");
+  auto curve = [](const char* name, const AttrBucket& b) {
+    if (!b.volume) return;
+    std::printf("        %-20s ", name);
+    for (int h = 0; h < kAttrHorizons; ++h) {
+      if (b.markout_qty[h]) std::printf("%7.2f", b.markout_per_share(h));
+      else std::fputs("      -", stdout);  // e.g. the closing trade, which has no future
+    }
+    std::puts("");
+  };
+  curve("passive fills", sum.maker);
+  curve("aggressive fills", sum.taker);
+  for (int k = 1; k < kAttrKinds; ++k) curve(kKindNames[k], sum.by_counterparty[k]);
+  std::printf("      %-22s %8s %9s %10s\n", "counterparty", "volume", "P&L/run", "P&L/share");
+  for (int k = 1; k < kAttrKinds; ++k) {
+    const AttrBucket& b = sum.by_counterparty[k];
+    if (!b.volume) continue;
+    std::printf("        %-20s %7.0f%% %9s %9.2fc\n", kKindNames[k],
+                100.0 * static_cast<double>(b.volume) / static_cast<double>(sum.total.volume),
+                money(b.pnl() / n).c_str(), b.pnl() / static_cast<double>(b.volume));
+  }
+  std::puts("");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -58,6 +105,7 @@ int main(int argc, char** argv) {
   uint64_t first_seed = 1000;
   double minutes = 10;
   bool show_runs = false;
+  bool show_attr = false;
   ScenarioKind scenario = ScenarioKind::None;
   std::vector<std::pair<std::string, double>> sets;
 
@@ -77,6 +125,7 @@ int main(int argc, char** argv) {
     else if (a == "--first-seed") first_seed = std::strtoull(next("--first-seed"), nullptr, 10);
     else if (a == "--minutes") minutes = std::max(0.1, std::atof(next("--minutes")));
     else if (a == "--runs") show_runs = true;
+    else if (a == "--attribution") show_attr = true;
     else if (a == "--scenario") {
       const std::string key = next("--scenario");
       if (!parse_scenario(key, scenario)) {
@@ -147,9 +196,10 @@ int main(int argc, char** argv) {
                     money(k.inventory).c_str(), money(k.fees).c_str(), k.market_move);
       }
     }
+    if (show_attr) print_attribution(runs);
   }
   const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-  std::printf("\n%d sessions (%.0f simulated hours) in %.2f s.\n", total_runs, total_runs * minutes / 60, secs);
+  std::printf("%s%d sessions (%.0f simulated hours) in %.2f s.\n", show_attr ? "" : "\n", total_runs, total_runs * minutes / 60, secs);
   std::puts("t-stat is mean P&L over its standard error: above about 2, the edge is unlikely to be luck.");
   std::puts("Sharpe is annualised from one-second P&L changes; markout is how far the mid moved in your favour");
   std::puts("5 s after each fill (negative means the people you traded with knew more).");

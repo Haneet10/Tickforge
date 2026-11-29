@@ -4,6 +4,7 @@
 // linear memory. This file is the only place that knows the memory layout.
 
 import wasmUrl from '/tickforge.wasm?url';
+import { ATTR_DOUBLES, parseAttribution, type Attribution } from './attribution';
 
 export const TICK = 0.01; // dollars per tick
 
@@ -204,6 +205,8 @@ interface Exports {
   tf_orders_ptr(): number;
   tf_orders(): number;
   tf_kinds(): number;
+  tf_attribution(): number;
+  tf_attribution_len(): number;
   tf_limit(side: number, price: number, qty: number, tif: number, postOnly: number): number;
   tf_market(side: number, qty: number): number;
   tf_cancel(id: number): number;
@@ -296,6 +299,7 @@ export interface BacktestRun {
   timeInMarket: number;
   markout: [number, number, number]; // ticks per share
   marketMove: number; // dollars per share
+  attribution: Attribution;
   equity: Float64Array; // dollars, one per second
   position: Float64Array;
   mid: Float64Array;
@@ -331,6 +335,7 @@ export class Engine {
     const instance = await WebAssembly.instantiate(module, wasiStubs);
     const x = instance.exports as unknown as Exports;
     x._initialize();
+    if (x.tf_attribution_len() !== ATTR_DOUBLES) throw new Error('tickforge.wasm is out of date: rebuild it with scripts/build-wasm.sh');
     const engine = new Engine(x);
     engine.reset(seed);
     return engine;
@@ -456,6 +461,11 @@ export class Engine {
     return out;
   }
 
+  /** Trade-level attribution of the user's fills since the last account reset. */
+  attribution(): Attribution {
+    return parseAttribution(this.f64(this.x.tf_attribution(), ATTR_DOUBLES));
+  }
+
   kinds(): KindStats[] {
     const d = this.f64(this.x.tf_kinds(), KINDS.length * 5);
     const out: KindStats[] = [];
@@ -563,10 +573,11 @@ export class Engine {
     const head = this.f64(ptr, BACKTEST_HEADER);
     const n = head[0] + 1;
     const series = this.f64(ptr + BACKTEST_HEADER * 8, 3 * n).slice();
+    const attribution = parseAttribution(this.f64(ptr + (BACKTEST_HEADER + 3 * n) * 8, head[17]));
     return {
       seconds: head[0], pnl: head[1], spread: head[2], inventory: head[3], fees: head[4], sharpe: head[5],
       maxDrawdown: head[6], volume: head[7], trades: head[8], makerShare: head[9], maxPosition: head[10],
-      timeInMarket: head[11], markout: [head[12], head[13], head[14]], marketMove: head[15], seed: head[16],
+      timeInMarket: head[11], markout: [head[12], head[13], head[14]], marketMove: head[15], seed: head[16], attribution,
       equity: series.subarray(0, n), position: series.subarray(n, 2 * n), mid: series.subarray(2 * n, 3 * n),
     };
   }

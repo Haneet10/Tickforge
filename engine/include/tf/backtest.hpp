@@ -141,6 +141,8 @@ struct BacktestMetrics {
   std::array<double, 3> markout{};  // 1, 5 and 30 seconds after each fill
   // The market the strategy faced.
   double market_move = 0;  // dollars per share, last mid minus first mid
+  /// Fill-by-fill attribution (ticks), taken after the closing trade.
+  Attribution attribution;
 };
 
 struct BacktestResult {

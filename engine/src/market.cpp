@@ -187,6 +187,7 @@ void Market::tick_housekeeping() {
     markouts_.erase(markouts_.begin(), markouts_.begin() + static_cast<std::ptrdiff_t>(markout_head_));
     markout_head_ = 0;
   }
+  mature_attribution(m);
 
   if (!halted()) {
     if (was_halted_) {
@@ -331,6 +332,7 @@ void Market::process_fills(double pre_mid) {
       pnl_.max_long = std::max(pnl_.max_long, accounts_[0].position);
       pnl_.max_short = std::min(pnl_.max_short, accounts_[0].position);
       const double fee = is_maker ? -cfg_.maker_rebate * f.qty : cfg_.taker_fee * f.qty;
+      attribute_fill(f, is_maker, user_dir, pre_mid, fee);
       user_fills_[user_fill_count_++ % kFillRing] = {
           seconds(), user_dir > 0 ? 0.0 : 1.0, static_cast<double>(f.price),
           static_cast<double>(f.qty), is_maker ? 1.0 : 0.0, pre_mid, fee,
@@ -472,6 +474,9 @@ void Market::user_reset() {
   pnl_ = {};
   markouts_.clear();
   markout_head_ = 0;
+  attr_ = {};
+  for (auto& q : attr_pending_) q.clear();
+  attr_head_ = {};
   user_mark_ = mid();
   last_sample_pnl_ = 0;
 }
@@ -558,6 +563,64 @@ void Market::volatility_burst(double seconds, double multiple) {
   vol_burst_until_ = now_ + static_cast<Time>(seconds * kSecond);
   vol_burst_mult_ = multiple;
   push_event(EventCode::ScenarioStart, 6, seconds);
+}
+
+// ---------------------------------------------------------- attribution ----
+
+void Market::attribute_fill(const Fill& f, bool is_maker, int user_dir, double pre_mid, double fee) {
+  const TraderId other = is_maker ? f.taker : f.maker;
+  const auto kind = static_cast<uint8_t>(kinds_[other]);
+  const double edge = user_dir * (pre_mid - f.price) * f.qty;
+  for (AttrBucket* b : {&attr_.total, is_maker ? &attr_.maker : &attr_.taker, &attr_.by_counterparty[kind]}) {
+    b->fills += 1;
+    b->volume += f.qty;
+    b->edge += edge;
+    b->fees += fee;
+    b->markout[0] += edge;
+    b->markout_qty[0] += f.qty;
+  }
+  for (int h = 1; h < kAttrHorizons; ++h)
+    attr_pending_[h].push_back({now_ + kAttrHorizonTimes[h], pre_mid, static_cast<double>(f.price), f.qty,
+                                static_cast<int8_t>(user_dir), kind, is_maker});
+}
+
+void Market::mature_attribution(double mark) {
+  for (int h = 1; h < kAttrHorizons; ++h) {
+    auto& q = attr_pending_[h];
+    size_t& head = attr_head_[h];
+    while (head < q.size() && q[head].due <= now_) {
+      const AttrPending& p = q[head++];
+      const double mo = p.dir * (mark - p.price) * p.qty;
+      const double adv = p.dir * (mark - p.pre_mid) * p.qty;
+      for (AttrBucket* b : {&attr_.total, p.maker ? &attr_.maker : &attr_.taker, &attr_.by_counterparty[p.kind]}) {
+        b->markout[h] += mo;
+        b->markout_qty[h] += p.qty;
+        if (h == kAttrHorizons - 1) b->adverse += adv;
+      }
+    }
+    if (head > 1024 && head * 2 > q.size()) {
+      q.erase(q.begin(), q.begin() + static_cast<std::ptrdiff_t>(head));
+      head = 0;
+    }
+  }
+}
+
+Attribution Market::attribution() {
+  const PnlBreakdown& pb = user_pnl();
+  Attribution a = attr_;
+  // Fills that have not reached the last horizon yet: mark them at the mid now.
+  const double m = mid();
+  const auto& q = attr_pending_[kAttrHorizons - 1];
+  for (size_t i = attr_head_[kAttrHorizons - 1]; i < q.size(); ++i) {
+    const AttrPending& p = q[i];
+    const double adv = p.dir * (m - p.pre_mid) * p.qty;
+    a.total.adverse += adv;
+    (p.maker ? a.maker : a.taker).adverse += adv;
+    a.by_counterparty[p.kind].adverse += adv;
+  }
+  a.total_pnl = pb.total;
+  a.residual = pb.spread + pb.inventory - a.total.edge - a.total.adverse;
+  return a;
 }
 
 Market::KindStats Market::kind_stats(Kind k) const {

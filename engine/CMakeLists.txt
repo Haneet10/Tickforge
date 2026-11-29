@@ -29,7 +29,8 @@ add_executable(tf_tests
   tests/test_order_book.cpp
   tests/test_fuzz.cpp
   tests/test_market.cpp
-  tests/test_backtest.cpp)
+  tests/test_backtest.cpp
+  tests/test_attribution.cpp)
 target_link_libraries(tf_tests PRIVATE tickforge)
 
 add_executable(tf_bench bench/bench_book.cpp)

@@ -4,10 +4,10 @@ import { SCENARIOS, type App } from '../app';
 import { $, clamp, cssVar, fitCanvas, h, setText } from '../dom';
 import { Engine, KINDS, Side, type Fill } from '../engine';
 import { clock, compact, money, px, qty, signed, tone } from '../fmt';
+import { AttributionView, KIND_COLORS } from './attribution-view';
 
-type TabId = 'account' | 'orders' | 'bot' | 'who' | 'market';
+type TabId = 'account' | 'attrib' | 'orders' | 'bot' | 'who' | 'market';
 
-const KIND_COLORS = ['#ffb224', '#8a929d', '#4cc3ff', '#ff8a4c', '#12d989', '#b39bff', '#ff4057'];
 const KIND_BLURBS = [
   'Your account.',
   'Uninformed orders with no view on value. They pay the spread and fund everyone else.',
@@ -21,6 +21,8 @@ const KIND_BLURBS = [
 interface Pane {
   el: HTMLElement;
   update(): void;
+  /** Called when the tab is opened, before update(). */
+  shown?(): void;
 }
 
 export class Dock {
@@ -32,6 +34,7 @@ export class Dock {
 
   constructor(private app: App) {
     this.panes.set('account', this.accountPane());
+    this.panes.set('attrib', this.attribPane());
     this.panes.set('orders', this.ordersPane());
     this.panes.set('bot', this.botPane());
     this.panes.set('who', this.whoPane());
@@ -58,6 +61,7 @@ export class Dock {
   show(id: TabId): void {
     this.active = id;
     for (const [pid, p] of this.panes) p.el.hidden = pid !== id;
+    this.panes.get(id)!.shown?.();
     for (const tab of document.querySelectorAll<HTMLElement>('#dock-tabs .tab'))
       tab.setAttribute('aria-selected', String(tab.dataset.tab === id));
     this.update();
@@ -82,6 +86,43 @@ export class Dock {
       this.avgCost = 0;
     }
     this.trackedPos = next;
+  }
+
+  // -------------------------------------------------------- attribution ----
+
+  private attribPane(): Pane {
+    const app = this.app;
+    const view = new AttributionView({
+      compact: true,
+      emptyText: 'No fills yet. Trade, or switch on the bot, and every fill is broken down here.',
+    });
+    const el = h('div.attrib-pane',
+      h('div.attrib-col',
+        h('div.attrib-head', h('span.label', 'Where the money came from')),
+        h('div.attrib-chart', view.waterfallEl)),
+      h('div.attrib-col',
+        h('div.attrib-head', h('span.label', { title: 'Average markout per share: where the mid went after your fills, against your price' }, 'Signature plot'), view.modeEl),
+        h('div.attrib-chart', view.signatureEl)),
+      h('div.attrib-col.attrib-who',
+        h('div.attrib-head', h('span.label', 'Who you traded with')),
+        view.counterpartyEl));
+    let last = -1e9;
+    new ResizeObserver(() => view.request()).observe(el);
+    return {
+      el,
+      shown: () => {
+        last = -1e9;
+      },
+      update: () => {
+        view.allowCounterparties(app.xray);
+        // Two refreshes a second: each one eases in, so the charts drift
+        // rather than tick.
+        const now = performance.now();
+        if (now - last < 500) return;
+        last = now;
+        view.set(app.engine.attribution(), 1);
+      },
+    };
   }
 
   // ------------------------------------------------------------ account ----

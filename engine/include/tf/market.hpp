@@ -13,6 +13,7 @@
 #include <memory>
 #include <vector>
 
+#include "tf/attribution.hpp"
 #include "tf/order_book.hpp"
 #include "tf/rng.hpp"
 #include "tf/types.hpp"
@@ -34,6 +35,7 @@ enum class Kind : uint8_t {
   Institution = 6,  // large parent orders worked by an execution algorithm
   Count = 7,
 };
+static_assert(static_cast<int>(Kind::Count) == kAttrKinds, "attribution.hpp must know every trader type");
 
 struct Config {
   uint64_t seed = 1;
@@ -281,6 +283,10 @@ class Market {
   TraderId add_trader(Kind kind);
 
   const PnlBreakdown& user_pnl();
+  /// Trade-level attribution of the user's fills since the last user_reset().
+  /// Fills younger than the longest horizon are marked at the current mid, so
+  /// total_pnl == total.edge + total.adverse + residual - total.fees exactly.
+  Attribution attribution();
   int user_orders(UserOrder* out, int max) const;
   Qty user_qty_at(Price p) const;
 
@@ -413,6 +419,23 @@ class Market {
   double last_sample_pnl_ = 0;
   std::vector<PendingMarkout> markouts_;
   size_t markout_head_ = 0;
+
+  // Trade-level attribution: one FIFO per horizon (each horizon's entries
+  // arrive in time order, so no sorting is needed).
+  struct AttrPending {
+    Time due;
+    double pre_mid;
+    double price;
+    int32_t qty;
+    int8_t dir;
+    uint8_t kind;
+    bool maker;
+  };
+  void attribute_fill(const Fill& f, bool is_maker, int user_dir, double pre_mid, double fee);
+  void mature_attribution(double mark);
+  Attribution attr_;
+  std::array<std::vector<AttrPending>, kAttrHorizons> attr_pending_;
+  std::array<size_t, kAttrHorizons> attr_head_{};
 
   QuotingBot* bot_ = nullptr;
   ExecutionAlgo* user_algo_ = nullptr;
