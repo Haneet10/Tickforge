@@ -403,9 +403,11 @@ void QuotingBot::pull() {
 }
 
 void QuotingBot::place(Side side, Price price, OrderId& id, Price& at) {
-  const OrderBook::Order* live = id ? m_.book().find(id) : nullptr;
-  // Leave a quote alone if it is still at the right price and not nearly used up.
-  if (live && live->price == price && live->qty * 2 >= p_.size) return;
+  UserOrderView view;
+  const bool live = id && m_.user_order(id, view) && !view.cancelling;
+  // Leave a quote alone if it is still at the right price and not nearly used
+  // up. A quote still on its way to the exchange counts as live.
+  if (live && view.price == price && view.qty * 2 >= p_.size) return;
   if (live) m_.user_cancel(id);
   id = 0;
   at = 0;

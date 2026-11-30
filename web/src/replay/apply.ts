@@ -35,5 +35,6 @@ export function applyToEngine(e: Engine, a: Action): OrderResult | null {
       e.breaker(a[6] !== 0, DIALS_BREAKER_BAND);
       return null;
     case 'N': e.news(a[1]); return null;
+    case 'G': e.latency(a[1], a[2]); return null;
   }
 }

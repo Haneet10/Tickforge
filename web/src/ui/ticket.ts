@@ -5,6 +5,7 @@ import { Side, Tif, type Level } from '../engine';
 import { money, px, qty } from '../fmt';
 
 type Kind = 'limit' | 'market' | 'twap';
+const LATENCIES = [0, 10, 50, 250]; // ms, one way
 
 export class Ticket {
   side: Side = Side.Buy;
@@ -36,6 +37,8 @@ export class Ticket {
       h('button.btn.tiny.danger', { type: 'button', onclick: () => this.app.stopAlgo() }, 'Stop')),
     h('div.progress', this.algoBar), this.algoNote);
   private lastEstimate = '';
+  private latBtns: HTMLButtonElement[] = [];
+  private latNote = h('span.route-note', { 'aria-live': 'off' });
 
   constructor(private app: App) {
     const kindBtn = (k: Kind, label: string, title: string) =>
@@ -71,7 +74,8 @@ export class Ticket {
         h('div.field',
           h('div.field-head', h('span.label', 'Quantity'), quickQty),
           h('div.input', this.qtyIn, h('span.unit', 'SHARES'))),
-        this.priceField, this.secsField, this.optsRow, this.estimate, this.submit, this.algoBox));
+        this.priceField, this.secsField, this.optsRow, this.estimate, this.submit, this.algoBox,
+        this.routeRow()));
 
     this.buyBtn.addEventListener('click', () => this.setSide(Side.Buy));
     this.sellBtn.addEventListener('click', () => this.setSide(Side.Sell));
@@ -89,6 +93,20 @@ export class Ticket {
     });
     app.on('restart', () => { this.priceTouched = false; });
     this.setKind('limit');
+  }
+
+  /** Order latency: how long your orders and cancels take to reach the exchange. */
+  private routeRow(): HTMLElement {
+    const group = h('div.seg-group.route-seg', { role: 'group', 'aria-label': 'Order latency' });
+    this.latBtns = LATENCIES.map((ms) => {
+      const b = h('button.seg', { type: 'button', 'aria-pressed': String(ms === 0), title: ms ? `Orders and cancels reach the exchange ${ms} ms after you send them` : 'Co-located: orders arrive instantly' }, ms ? `${ms}` : '0');
+      b.addEventListener('click', () => this.app.setLatency(ms));
+      group.append(b);
+      return b;
+    });
+    return h('div.route',
+      h('div.field-head', h('span.label', { title: 'One-way latency between you and the exchange. Execution algos are co-located and unaffected.' }, 'Latency, ms'), this.latNote),
+      group);
   }
 
   qty(): number {
@@ -228,6 +246,17 @@ export class Ticket {
       this.algoBar.style.width = `${(frac * 100).toFixed(1)}%`;
       setText(this.algoNote, `avg ${s.algoDone ? px(s.algoAvg) : '—'} · ${s.algoShortfall.toFixed(1)} ticks vs arrival`);
     }
+
+    // Order route: selected latency and what is on the wire.
+    const latMs = Math.round(s.latency / 1000);
+    this.latBtns.forEach((b, i) => {
+      const on = String(LATENCIES[i] === latMs);
+      if (b.getAttribute('aria-pressed') !== on) b.setAttribute('aria-pressed', on);
+    });
+    const routeText = latMs === 0 && s.ordersSent === 0 ? 'co-located'
+      : `${s.inFlight ? `${s.inFlight} in flight · ` : ''}${s.staleFills} stale fill${s.staleFills === 1 ? '' : 's'}`;
+    setText(this.latNote, routeText);
+    this.latNote.className = `route-note${s.staleFills > 0 ? ' warn' : ''}`;
 
     const pos = $('ticket-pos');
     const posText = s.position === 0 ? 'Flat' : `${s.position > 0 ? 'Long' : 'Short'} ${qty(Math.abs(s.position))}`;

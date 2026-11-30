@@ -20,7 +20,8 @@ export type Action =
   | ['B', on: number, gamma: number, kappa: number, horizon: number, size: number, maxInventory: number] // quoting bot
   | ['S', scenario: number] // scenario, index into SCENARIOS
   | ['D', activity: number, liquidity: number, volatility: number, momentum: number, informed: number, breaker: number] // dials
-  | ['N', fraction: number]; // news (the challenge's surprise)
+  | ['N', fraction: number] // news (the challenge's surprise)
+  | ['G', latencyUs: number, jitterUs: number]; // order gateway latency
 
 export type Code = Action[0];
 
@@ -37,6 +38,8 @@ export interface WatchSpec {
   duration: number; // seconds
   scenario: number; // BACKTEST_SCENARIOS index
   scenarioAt: number; // fraction of the session
+  /** One-way order latency in seconds; absent means instant. */
+  latency?: number;
   /** The P&L the lab reported, in dollars, to show the replay matches. */
   expect?: number;
   label?: string;
@@ -51,7 +54,7 @@ export interface SessionLog {
 }
 
 /** Fields per action code, after the code itself. */
-const ARITY: Record<Code, number> = { L: 5, M: 2, X: 1, XA: 0, F: 0, T: 3, AX: 0, R: 0, B: 6, S: 1, D: 6, N: 1 };
+const ARITY: Record<Code, number> = { L: 5, M: 2, X: 1, XA: 0, F: 0, T: 3, AX: 0, R: 0, B: 6, S: 1, D: 6, N: 1, G: 2 };
 
 export const VERSION = 1;
 /** Hard limits that keep a hostile link from asking for hours of simulation. */
@@ -86,7 +89,7 @@ interface Wire {
   w: number;
   n: number;
   a: (number | string)[][];
-  st?: [number, number, number, number, number[], number | null, string | null];
+  st?: [number, number, number, number, number[], number | null, string | null, number?];
 }
 
 export function toWire(log: SessionLog): Wire {
@@ -100,6 +103,7 @@ export function toWire(log: SessionLog): Wire {
   if (log.watch) {
     const w = log.watch;
     wire.st = [w.strategy, w.duration, w.scenario, w.scenarioAt, w.params, w.expect ?? null, w.label ?? null];
+    if (w.latency) wire.st.push(w.latency);
   }
   return wire;
 }
@@ -129,7 +133,7 @@ export function fromWire(raw: unknown): SessionLog {
   if (t > w.n) throw new LogError('The session ends before its last action.');
   const log: SessionLog = { seed: w.s, warmup: w.w, length: w.n, actions };
   if (w.st) {
-    const [strategy, duration, scenario, scenarioAt, params, expect, label] = w.st;
+    const [strategy, duration, scenario, scenarioAt, params, expect, label, latency] = w.st;
     if (!isInt(strategy) || !isNum(duration) || !isInt(scenario) || !isNum(scenarioAt) ||
         !Array.isArray(params) || !params.every(isNum) || params.length > 5) {
       throw new LogError('The strategy in this session is damaged.');
@@ -137,6 +141,10 @@ export function fromWire(raw: unknown): SessionLog {
     log.watch = { strategy, duration, scenario, scenarioAt, params };
     if (isNum(expect)) log.watch.expect = expect;
     if (typeof label === 'string') log.watch.label = label.slice(0, 80);
+    if (latency !== undefined) {
+      if (!isNum(latency) || latency < 0 || latency > 2) throw new LogError('The strategy in this session is damaged.');
+      if (latency > 0) log.watch.latency = latency;
+    }
   }
   return log;
 }

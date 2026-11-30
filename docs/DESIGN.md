@@ -208,14 +208,36 @@ Each horizon has its own FIFO, because entries for one horizon arrive in time or
 
 The view follows the markout and signature-plot analysis in Cartea, Jaimungal and Penalva, *Algorithmic and High-Frequency Trading* (2015), ch. 4 and 10, and the effective / realised spread and price-impact decomposition used in market-quality studies such as Hendershott, Jones and Menkveld, "Does Algorithmic Trading Improve Liquidity?", *Journal of Finance* 66 (2011), and SEC Rule 605 reports.
 
-## 9. What this is not
+## 9. Latency
+
+### The gateway
+
+`Market::set_user_latency(latency, jitter)` puts a wire between the user and the exchange. Every user order and cancel, whether typed in the terminal, sent by the quoting bot or by a lab strategy, is stamped with an arrival time of `now + latency + J`, where J is exponential with the given mean, and delivered by the same event loop that wakes the agents. Arrival times are clamped to be non-decreasing, so the wire is first in, first out: a cancel can never overtake the order it cancels, and a burst of messages keeps its order, as on a single TCP session. The jitter draws come from their own random stream, so switching latency on changes nothing about the rest of the market until a delayed order actually lands.
+
+An order sent with latency on returns `Status::Pending` and a client order id from a separate range (2⁵² and up) that stays valid after the order arrives, so strategies and the terminal never see an id change. `Market::user_order(id)` answers "is this order still working, and at what price?" wherever the order is: on the wire, resting, or with a cancel on its way. The quoting bot and the target-position strategies use it to decide whether to keep or replace a quote, which matters: a strategy that cannot see its own in-flight orders sends duplicates.
+
+Two counters say what latency cost. A *stale fill* is a fill on an order whose cancel had been sent but had not arrived: the user had already decided the quote was wrong, and someone faster traded on it. A *cancel miss* is a cancel that arrived after its order had gone. Market data is not delayed, so the setting is best read as the whole reaction time: feed, decision and order path together. Execution algorithms (TWAP, the institution) are treated as co-located broker algos and bypass the wire. With latency at zero the gateway is skipped entirely, and the tests check that the market is then bit-for-bit the instant one.
+
+At the end of a backtest the runner lets everything on the wire land, then closes the position at zero latency, so every latency setting is scored against the same closing rule. Replays record latency changes as an action (`G`) and watch links carry the session's latency, so a slow session replays exactly.
+
+### What it costs
+
+`tf_backtest quoting --latency-sweep` and the lab's sweep run one strategy at 0, 1, 5, 20, 50, 100, 250 and 500 ms on the same seeds. For the Avellaneda-Stoikov maker (25 seeds, 10 minutes, calm market) the mean P&L is flat within noise up to about 100 ms, then falls from about +$21 to −$15 a session at 500 ms, while the share of its volume that fills on quotes it was already pulling rises from 0 to 86%. The spread it captures goes *up* with latency, because stale quotes get hit more often, but adverse selection rises faster: the classic picture of a slow market maker being picked off by better-informed flow (Budish, Cramton and Shim, 2015; Baron, Brogaard, Hagströmer and Kirilenko, 2019). The bot re-quotes every 100 ms, which is why the damage starts around that scale.
+
+### Engine speed in the browser
+
+The benchmark's message stream lives in `tf/bench.hpp` and is compiled into both `tf_bench` and the WebAssembly module. Browsers coarsen `performance.now()` to around 0.1 ms to blunt timing attacks, far above the 30 to 60 ns a message takes, so both sides time batches of 65,536 messages (a few milliseconds each) and report the per-message cost of each batch: 256 batches over 64 passes of a 262,144-message stream, each pass on a fresh book. The site build runs `tf_bench --json` on the GitHub runner and ships the result next to the page, so the lab compares the visitor's browser with native code compiled with `-O3` on the same stream. Batch averages hide per-message tails; `tf_bench` without `--json` also prints the per-message percentiles.
+
+## 10. What this is not
 
 Tickforge is a simulation. The agents are simple models, not calibrated to any real stock, and the results are not evidence that any strategy would make money in a real market. Its purpose is to show the mechanics of a limit order market accurately and to make them visible.
 
-## 10. References
+## 11. References
 
 - Avellaneda, M. and Stoikov, S. (2008). High-frequency trading in a limit order book. *Quantitative Finance* 8(3).
 - Kyle, A. S. (1985). Continuous auctions and insider trading. *Econometrica* 53(6).
 - Glosten, L. R. and Milgrom, P. R. (1985). Bid, ask and transaction prices in a specialist market with heterogeneously informed traders. *Journal of Financial Economics* 14(1).
 - Gode, D. K. and Sunder, S. (1993). Allocative efficiency of markets with zero-intelligence traders. *Journal of Political Economy* 101(1).
 - U.S. CFTC and SEC (2010). Findings regarding the market events of May 6, 2010.
+- Budish, E., Cramton, P. and Shim, J. (2015). The high-frequency trading arms race: frequent batch auctions as a market design response. *Quarterly Journal of Economics* 130(4).
+- Baron, M., Brogaard, J., Hagströmer, B. and Kirilenko, A. (2019). Risk and return in high-frequency trading. *Journal of Financial and Quantitative Analysis* 54(3).

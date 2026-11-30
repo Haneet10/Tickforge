@@ -121,6 +121,10 @@ struct BacktestSpec {
   ScenarioKind scenario = ScenarioKind::None;
   double scenario_at = 0.5;  // when the scenario fires, as a fraction of the session
   bool flatten = true;       // close the position with a market order at the end
+  /// One-way order latency in seconds (see Market::set_user_latency), and the
+  /// mean of extra exponential jitter. Zero is an instant connection.
+  double latency = 0;
+  double jitter = 0;
 };
 
 struct BacktestMetrics {
@@ -143,6 +147,8 @@ struct BacktestMetrics {
   double market_move = 0;  // dollars per share, last mid minus first mid
   /// Fill-by-fill attribution (ticks), taken after the closing trade.
   Attribution attribution;
+  /// Order gateway counters (all zero for an instant connection).
+  GatewayStats gateway;
 };
 
 struct BacktestResult {
@@ -222,5 +228,21 @@ struct BatchSummary {
 BatchSummary summarize(const std::vector<double>& pnls, const std::vector<double>& sharpes = {},
                        const std::vector<double>& drawdowns = {});
 BatchSummary summarize(const std::vector<BacktestResult>& runs);
+
+// ------------------------------------------------------- latency sweep ----
+
+/// One latency setting, averaged over a batch of seeds.
+struct LatencyPoint {
+  double latency = 0;  // seconds, one way
+  BatchSummary pnl;    // dollars per session
+  double adverse = 0;  // dollars per session lost to adverse selection (30 s)
+  double edge = 0;     // dollars per session captured at the moment of each fill
+  double stale_share = 0;  // stale volume over total volume
+  double volume = 0;       // shares per session
+};
+
+std::vector<LatencyPoint> latency_sweep(StrategyId id, const double* params, BacktestSpec spec,
+                                        const std::vector<double>& latencies, int seeds,
+                                        const Config& base = {});
 
 }  // namespace tf

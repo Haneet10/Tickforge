@@ -4,6 +4,8 @@
 //   tf_backtest momentum --scenario crash     one strategy through a flash crash
 //   tf_backtest meanrev --set window=120 --seeds 50
 //   tf_backtest quoting --attribution         where the money came from, fill by fill
+//   tf_backtest quoting --latency 50          orders take 50 ms to reach the exchange
+//   tf_backtest quoting --latency-sweep       what each millisecond of latency costs
 //   tf_backtest --list                        strategies, parameters and scenarios
 //
 // Each seed is a different ten-minute session (after five minutes of warm-up).
@@ -25,7 +27,8 @@ namespace {
 void usage() {
   std::puts(
       "usage: tf_backtest [strategy|all] [--seeds N] [--first-seed S] [--minutes M]\n"
-      "                   [--scenario NAME] [--set key=value ...] [--runs] [--attribution] [--list]");
+      "                   [--scenario NAME] [--set key=value ...] [--latency MS] [--jitter MS]\n"
+      "                   [--latency-sweep] [--runs] [--attribution] [--list]");
 }
 
 void list() {
@@ -97,6 +100,29 @@ void print_attribution(const std::vector<BacktestResult>& runs) {
   std::puts("");
 }
 
+/// The latency curve: one row per latency, every row on the same seeds.
+void print_sweep(StrategyId id, const double* params, const BacktestSpec& base, int seeds, double jitter_ms) {
+  static const std::vector<double> kLatencies = {0, 0.001, 0.005, 0.02, 0.05, 0.1, 0.25, 0.5};
+  BacktestSpec spec = base;
+  spec.jitter = jitter_ms / 1000.0;
+  const std::vector<LatencyPoint> pts = latency_sweep(id, params, spec, kLatencies, seeds);
+  const StrategyInfo& info = strategy_info(id);
+  std::printf("  %s, one-way order latency (market data is instant; jitter %g ms)\n\n", info.name, jitter_ms);
+  std::printf("  %9s %10s %8s %8s %10s %10s %9s %8s\n", "latency", "mean P&L", "± s.e.", "t-stat", "spread",
+              "adverse", "volume", "stale");
+  std::printf("  %9s %10s %8s %8s %10s %10s %9s %8s\n", "ms", "$", "$", "", "$/run", "$/run", "sh/run", "% vol");
+  const double base_pnl = pts.front().pnl.mean;
+  for (const LatencyPoint& p : pts) {
+    const double se = p.pnl.runs > 1 ? p.pnl.stdev / std::sqrt(static_cast<double>(p.pnl.runs)) : 0;
+    std::printf("  %9g %10.0f %8.0f %8.2f %10.0f %10.0f %9.0f %7.1f%%", p.latency * 1000, p.pnl.mean, se,
+                p.pnl.t_stat, p.edge, p.adverse, p.volume, p.stale_share * 100);
+    if (&p != &pts.front()) std::printf("   %+.0f vs instant", p.pnl.mean - base_pnl);
+    std::puts("");
+  }
+  std::puts("\n  stale: share of volume filled on orders whose cancel was still on the wire.");
+  std::puts("  adverse: how far the mid moved against each fill over the next 60 s, summed.\n");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -106,6 +132,8 @@ int main(int argc, char** argv) {
   double minutes = 10;
   bool show_runs = false;
   bool show_attr = false;
+  bool sweep = false;
+  double latency_ms = 0, jitter_ms = 0;
   ScenarioKind scenario = ScenarioKind::None;
   std::vector<std::pair<std::string, double>> sets;
 
@@ -126,6 +154,17 @@ int main(int argc, char** argv) {
     else if (a == "--minutes") minutes = std::max(0.1, std::atof(next("--minutes")));
     else if (a == "--runs") show_runs = true;
     else if (a == "--attribution") show_attr = true;
+    else if (a == "--latency-sweep") sweep = true;
+    else if (a == "--latency" || a == "--jitter") {
+      const char* v = next(a.c_str());
+      char* end = nullptr;
+      const double ms = std::strtod(v, &end);
+      if (end == v || *end || ms < 0 || ms > 10000) {
+        std::fprintf(stderr, "error: %s wants milliseconds between 0 and 10000, got '%s'\n", a.c_str(), v);
+        return 2;
+      }
+      (a == "--latency" ? latency_ms : jitter_ms) = ms;
+    }
     else if (a == "--scenario") {
       const std::string key = next("--scenario");
       if (!parse_scenario(key, scenario)) {
@@ -152,9 +191,31 @@ int main(int argc, char** argv) {
   if (strategies.empty())
     for (int k = 0; k < static_cast<int>(StrategyId::Count); ++k) strategies.push_back(static_cast<StrategyId>(k));
 
-  std::printf("Tickforge backtest · %d seeds × %g min (seeds %llu to %llu) · scenario: %s\n\n", seeds, minutes,
+  std::printf("Tickforge backtest · %d seeds × %g min (seeds %llu to %llu) · scenario: %s", seeds, minutes,
               static_cast<unsigned long long>(first_seed),
               static_cast<unsigned long long>(first_seed + seeds - 1), scenario_key(scenario));
+  if (!sweep && (latency_ms > 0 || jitter_ms > 0)) std::printf(" · latency %g ms + %g ms jitter", latency_ms, jitter_ms);
+  std::puts("\n");
+
+  if (sweep) {
+    const auto t0 = std::chrono::steady_clock::now();
+    for (StrategyId id : strategies) {
+      const StrategyInfo& info = strategy_info(id);
+      double params[kMaxStrategyParams];
+      for (int k = 0; k < kMaxStrategyParams; ++k) params[k] = info.params[k].def;
+      for (const auto& [key, value] : sets)
+        for (int k = 0; k < info.param_count; ++k)
+          if (key == info.params[k].key) params[k] = value;
+      BacktestSpec spec;
+      spec.seed = first_seed;
+      spec.duration = minutes * 60;
+      spec.scenario = scenario;
+      print_sweep(id, params, spec, seeds, jitter_ms);
+    }
+    std::printf("Done in %.2f s.\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return 0;
+  }
+
   std::printf("  %-26s %9s %8s %8s %6s %7s %8s %9s %7s %9s\n", "strategy", "mean P&L", "stdev", "t-stat", "win",
               "Sharpe", "max DD", "volume", "maker", "markout");
   std::printf("  %-26s %9s %8s %8s %6s %7s %8s %9s %7s %9s\n", "", "$", "$", "", "%", "ann.", "$", "sh/run", "%",
@@ -177,6 +238,8 @@ int main(int argc, char** argv) {
       spec.seed = first_seed + static_cast<uint64_t>(s);
       spec.duration = minutes * 60;
       spec.scenario = scenario;
+      spec.latency = latency_ms / 1000.0;
+      spec.jitter = jitter_ms / 1000.0;
       runs.push_back(run_backtest(id, params, spec));
       const BacktestMetrics& k = runs.back().metrics;
       volume += static_cast<double>(k.volume);

@@ -9,6 +9,7 @@ import type { SessionLog } from '../replay/log';
 import { sumAttribution } from '../attribution';
 import { AttributionView } from '../ui/attribution-view';
 import type { LabReply, LabRequest } from './worker';
+import { LatencyView } from './latency';
 
 const SCENARIO_NAMES: Record<(typeof BACKTEST_SCENARIOS)[number], string> = {
   none: 'Calm market',
@@ -22,6 +23,7 @@ const SCENARIO_NAMES: Record<(typeof BACKTEST_SCENARIOS)[number], string> = {
 };
 const SEED_OPTIONS = [10, 25, 50, 100];
 const LENGTH_OPTIONS = [5, 10, 30]; // minutes
+const LATENCY_OPTIONS = [0, 10, 50, 250]; // one-way, milliseconds
 const FIRST_SEED = 1000;
 const WARMUP = 300;
 const SCENARIO_AT = 0.4;
@@ -30,6 +32,7 @@ interface Config {
   seeds: number;
   minutes: number;
   scenario: number;
+  latency: number; // ms
 }
 
 interface Summary {
@@ -60,7 +63,7 @@ interface Result {
   ms: number;
 }
 
-const configKey = (c: Config) => `${c.seeds}/${c.minutes}/${c.scenario}`;
+const configKey = (c: Config) => `${c.seeds}/${c.minutes}/${c.scenario}/${c.latency}`;
 
 function percentile(sorted: number[], q: number): number {
   if (!sorted.length) return 0;
@@ -118,7 +121,8 @@ export class Lab {
   private catalog: StrategyInfo[] = [];
   private params: number[][] = [];
   private selected = 0;
-  private config: Config = { seeds: 25, minutes: 10, scenario: 0 };
+  private config: Config = { seeds: 25, minutes: 10, scenario: 0, latency: 0 };
+  private latency = new LatencyView(() => this.sweepContext());
   private results = new Map<number, Result>();
   private batch = 0;
   private pending: { strategy: number; count: number }[] = [];
@@ -217,6 +221,7 @@ export class Lab {
       if (!this.opened) return;
       this.requestDraw();
       this.attr.request();
+      this.latency.request();
     });
 
     const el = h('section.lab', { id: 'lab', 'aria-label': 'Strategy lab', tabindex: '-1', hidden: true },
@@ -227,6 +232,7 @@ export class Lab {
           h('div.lab-field', h('span.label', 'Market'), scenario),
           segs('Sessions', SEED_OPTIONS, String, () => this.config.seeds, (v) => (this.config.seeds = v)),
           segs('Length', LENGTH_OPTIONS, (v) => `${v}m`, () => this.config.minutes, (v) => (this.config.minutes = v)),
+          segs('Latency', LATENCY_OPTIONS, (v) => (v ? `${v}ms` : '0'), () => this.config.latency, (v) => (this.config.latency = v)),
           h('div.lab-actions', this.allBtn, this.runBtn)),
         this.progress),
       h('div.lab-body',
@@ -268,6 +274,8 @@ export class Lab {
                   h('th', { title: 'Average 5 second markout, ticks' }, 'Markout'), h('th.spark-col', 'Median path'))),
                 this.board)),
             this.boardNote),
+          h('div.lab-section-head', h('h2', 'Latency'), h('p.hint', 'Orders and cancels take time to reach the exchange. A market maker that is slower than the informed trader keeps quotes it meant to pull, and gets traded against on them.')),
+          this.latency.el,
           h('footer.lab-foot', this.status))));
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !(e.target as HTMLElement).closest('select')) this.close();
@@ -335,7 +343,7 @@ export class Lab {
       this.results.set(id, { config: cfg, params: [...this.params[id]], runs: [], born: [], expected: cfg.seeds, ms: 0 });
       this.pending.push({ strategy: id, count: cfg.seeds });
       for (let k = 0; k < cfg.seeds; k++)
-        jobs.push({ strategy: id, params: this.params[id], seed: FIRST_SEED + k, warmup: WARMUP, duration: cfg.minutes * 60, scenario: cfg.scenario, scenarioAt: SCENARIO_AT });
+        jobs.push({ strategy: id, params: this.params[id], seed: FIRST_SEED + k, warmup: WARMUP, duration: cfg.minutes * 60, scenario: cfg.scenario, scenarioAt: SCENARIO_AT, latency: cfg.latency / 1000 });
     }
     this.batch += 1;
     this.running = true;
@@ -453,6 +461,16 @@ export class Lab {
   private refreshAll(): void {
     this.refreshNumbers();
     this.requestDraw();
+    this.latency.contextChanged();
+  }
+
+  private sweepContext() {
+    const info = this.catalog[this.selected];
+    if (!info) return null;
+    return {
+      strategy: info.id, name: info.name, params: [...this.params[info.id]], scenario: this.config.scenario,
+      minutes: this.config.minutes, seeds: this.config.seeds, firstSeed: FIRST_SEED, warmup: WARMUP, scenarioAt: SCENARIO_AT,
+    };
   }
 
   private refreshNumbers(): void {
@@ -890,11 +908,13 @@ export class Lab {
     this.el.focus({ preventScroll: true });
     this.refreshAll();
     this.attr.request();
+    this.latency.open();
   }
 
   close(): void {
     if (!this.opened) return;
     this.opened = false;
+    this.latency.close();
     this.el.classList.remove('in');
     document.documentElement.classList.remove('lab-open');
     if (location.hash === '#lab') history.replaceState(null, '', location.pathname + location.search);
@@ -935,6 +955,7 @@ export class Lab {
         duration,
         scenario: r.config.scenario,
         scenarioAt: SCENARIO_AT,
+        latency: r.config.latency / 1000,
         expect: run.pnl,
         label: `${info.name} · session ${run.seed}`,
       },

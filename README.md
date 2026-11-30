@@ -19,6 +19,7 @@ Nothing on the screen is a recording or a random walk. Every candle is built fro
 | **Take the challenge** | Three minutes as the market maker, trading blind, with news hitting at some point. You are scored against the bot playing the same market from the same seed. |
 | **Backtest strategies** | The Strategy lab runs four strategies through dozens of simulated sessions on a background thread and shows every outcome, not one lucky run. |
 | **See where the money came from** | Every fill is tagged with who was on the other side and followed for a minute. A waterfall splits P&L into spread, adverse selection, later inventory and fees; a signature plot shows who picked you off. |
+| **Feel the speed race** | Give your orders 10 to 250 ms of latency and watch quotes you are cancelling get traded anyway. The lab prices every millisecond, and times the engine in your browser against native code. |
 | **Replay and share** | Every session is recorded as its seed plus your actions. Scrub back through it, send it as a link, or open any lab session and watch the strategy trade it order by order. |
 
 ![A flash crash, and who paid for it](docs/img/flash-crash.png)
@@ -72,6 +73,24 @@ $ ./build/tf_backtest quoting --seeds 20 --attribution
         informed                1.17   0.21  -0.23  -0.82  -1.73  -3.37  -3.39  -3.75
 ```
 
+### What latency costs
+
+![Latency sweep for the market maker and the engine timed in the browser against native code](docs/img/latency.png)
+
+Orders and cancels can be given a one-way latency (in the terminal's order ticket, in the lab, or `--latency` on the command line). They travel first in, first out, and a quote you are pulling can still be traded while the cancel is on its way. The lab sweeps a strategy across eight latencies on the same seeds and shows where the money goes: the market maker above holds its edge to about 100 ms, then loses it to faster, better-informed traders, and at 500 ms 86% of its volume fills on quotes it was already cancelling. Next to it, the matching engine is timed in your browser on the native benchmark's own message stream and compared with native code measured on the machine that built the page.
+
+```
+$ ./build/tf_backtest quoting --latency-sweep --seeds 20
+    latency   mean P&L  ± s.e.   t-stat     spread    adverse    volume    stale
+         ms          $        $               $/run      $/run    sh/run    % vol
+          0         18        5     3.81         70        -63      5167     0.0%
+         50         19        4     4.53         75        -68      5741    29.8%   +0 vs instant
+        250          7        7     0.90        107       -131      9777    76.7%   -12 vs instant
+        500        -43       16    -2.74        134       -214     13465    85.7%   -62 vs instant
+```
+
+How the gateway works, and why the browser is timed in batches: [docs/DESIGN.md](docs/DESIGN.md#9-latency).
+
 ## The engine
 
 The matching engine is about 2,400 lines of C++17 with no dependencies.
@@ -82,7 +101,7 @@ The matching engine is about 2,400 lines of C++17 with no dependencies.
 | Latency, native | 26 ns mean, 56 ns median, 148 ns at the 99th percentile |
 | Throughput, in the browser | 5 to 9 million simulated messages per second (shown live in the status bar) |
 | WebAssembly module | 96 KB, no generated JavaScript glue |
-| Tests | 48 tests, 3.9 million checks, run under AddressSanitizer and UndefinedBehaviorSanitizer |
+| Tests | 67 engine tests (4 million checks) under AddressSanitizer and UndefinedBehaviorSanitizer, plus 23 browser-side unit tests |
 
 How it gets there:
 

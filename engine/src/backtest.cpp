@@ -76,9 +76,10 @@ class TargetTrader : public Strategy {
     }
     const Price near = side == Side::Buy ? book.best_bid() : book.best_ask();
     if (near == kNoPrice) return;
-    if (const OrderBook::Order* live = working_ ? book.find(working_) : nullptr) {
+    UserOrderView live;
+    if (working_ && m.user_order(working_, live) && !live.cancelling) {
       // Keep queue position while the order is still the right side and price.
-      if (live->side == side && live->price == near) return;
+      if (live.side == side && live.price == near) return;
     }
     cancel_working(m);
     const Result r = m.user_limit(side, near, qty, TimeInForce::GTC, true);
@@ -409,6 +410,8 @@ BacktestSession::BacktestSession(Market& m, Strategy& strategy, const BacktestSp
   r_.position.reserve(seconds_ + 1);
   r_.mid.reserve(seconds_ + 1);
   start_ = m_.now();
+  m_.set_user_latency(static_cast<Time>(std::lround(std::max(0.0, spec.latency) * kSecond)),
+                      static_cast<Time>(std::lround(std::max(0.0, spec.jitter) * kSecond)));
   strategy_.start(m_);
   sample();
   step_ = std::clamp<Time>(strategy_.interval(), kMillisecond, kSecond);
@@ -464,8 +467,16 @@ BacktestResult BacktestSession::finish() {
   finished_ = true;
   strategy_.stop(m_);
   m_.user_cancel_all();
-  if (r_.spec.flatten && m_.account(0).position != 0) {
-    m_.user_flatten();
+  const bool slow = m_.user_latency() > 0 || m_.user_jitter() > 0 || m_.gateway_stats().in_flight > 0;
+  if (slow) {
+    // At the bell, let every message on the wire land, then close the book at
+    // zero latency so every latency setting is scored on the same footing.
+    m_.drain_user_gateway();
+    m_.set_user_latency(0, 0);
+    m_.user_cancel_all();
+  }
+  if (r_.spec.flatten && m_.account(0).position != 0) m_.user_flatten();
+  if (slow || r_.spec.flatten) {
     r_.equity.back() = m_.user_pnl().total / 100.0;
     r_.position.back() = static_cast<double>(m_.account(0).position);
   }
@@ -488,6 +499,7 @@ BacktestResult BacktestSession::finish() {
     k.markout[i] = p.markout_qty[i] ? p.markout_sum[i] / static_cast<double>(p.markout_qty[i]) : 0;
   k.market_move = r_.mid.back() - r_.mid.front();
   k.attribution = m_.attribution();
+  k.gateway = m_.gateway_stats();
   return r_;
 }
 
@@ -541,6 +553,39 @@ BatchSummary summarize(const std::vector<BacktestResult>& runs) {
     dd.push_back(r.metrics.max_drawdown);
   }
   return summarize(pnl, sh, dd);
+}
+
+// ------------------------------------------------------- latency sweep ----
+
+std::vector<LatencyPoint> latency_sweep(StrategyId id, const double* params, BacktestSpec spec,
+                                        const std::vector<double>& latencies, int seeds,
+                                        const Config& base) {
+  std::vector<LatencyPoint> out;
+  const uint64_t first = spec.seed;
+  for (double lat : latencies) {
+    LatencyPoint pt;
+    pt.latency = lat;
+    std::vector<BacktestResult> runs;
+    double stale = 0, volume = 0;
+    for (int k = 0; k < seeds; ++k) {
+      spec.seed = first + static_cast<uint64_t>(k);
+      spec.latency = lat;
+      runs.push_back(run_backtest(id, params, spec, base));
+      const BacktestMetrics& m = runs.back().metrics;
+      pt.adverse += m.attribution.total.adverse / 100.0;
+      pt.edge += m.attribution.total.edge / 100.0;
+      stale += static_cast<double>(m.gateway.stale_volume);
+      volume += static_cast<double>(m.volume);
+    }
+    pt.pnl = summarize(runs);
+    const double n = std::max(1, seeds);
+    pt.adverse /= n;
+    pt.edge /= n;
+    pt.volume = volume / n;
+    pt.stale_share = volume > 0 ? stale / volume : 0;
+    out.push_back(pt);
+  }
+  return out;
 }
 
 }  // namespace tf

@@ -22,7 +22,7 @@ function tickOf(a: Action, p: Palette): string | null {
     case 'X': case 'XA': case 'AX': return p.faint;
     case 'F': case 'R': return p.text;
     case 'S': case 'N': return p.amber;
-    case 'B': case 'D': return p.cyan;
+    case 'B': case 'D': case 'G': return p.cyan;
   }
 }
 

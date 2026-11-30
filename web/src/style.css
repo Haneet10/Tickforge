@@ -1083,3 +1083,47 @@ html.lab-open { overflow: hidden; }
 .attr-note { margin: 0; padding: 10px 12px; font-family: var(--sans); font-size: 12px; line-height: 1.5; color: var(--dim); }
 .attr-table + .attr-note { border-top: 1px solid var(--line); }
 .attr-table:has(tbody:empty) { display: none; }
+
+/* --------------------------------------------------------- latency ---- */
+
+/* Order route in the ticket. */
+.route { display: grid; gap: 5px; padding-top: 9px; border-top: 1px solid var(--line); }
+.ticket .route-seg { height: 22px; }
+.ticket .route-seg .seg { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0; text-transform: none; }
+.route-note { font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; transition: color 0.4s var(--ease); }
+.route-note.warn { color: var(--amber); }
+tr.in-flight td { color: var(--faint); }
+tr.in-flight td:nth-child(4) { font-style: italic; }
+
+/* The lab's latency section. */
+.lab-section-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 18px; margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line-strong); }
+.lab-section-head h2 { margin: 0; font-family: var(--sans); font-size: 19px; font-weight: 600; letter-spacing: 0.02em; }
+.lab-section-head .hint { margin: 0; max-width: 78ch; }
+.lab-legend .sw.stale { height: 8px; width: 8px; background: var(--down); opacity: 0.75; }
+.lab-legend .sw.web { height: 8px; width: 8px; background: var(--cyan); }
+.lab-legend .sw.native { height: 8px; width: 8px; border: 1px solid rgba(223, 227, 232, 0.6); }
+.lat .lab-card-head .btn { margin-left: 4px; }
+.lat-sweep-wrap { position: relative; height: 288px; border: 1px solid var(--line); transition: opacity 0.4s var(--ease); }
+.lat-sweep-wrap.stale { opacity: 0.45; }
+.lat-sweep, .lat-bench { display: block; width: 100%; height: 100%; touch-action: pan-y; }
+.lat-sweep-wrap .lab-tip { width: 210px; }
+.lat-note { margin: 8px 0 0; max-width: 70ch; min-height: 3em; }
+.lat-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-bottom: 0; }
+.lat-stat { display: grid; gap: 4px; padding: 10px 12px; border-left: 1px solid var(--line); min-width: 0; }
+.lat-stat:first-child { border-left: 0; }
+.lat-stat-v { font-size: 19px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lat-stat:first-child .lat-stat-v { color: var(--cyan); }
+.lat-stat-s { font-family: var(--sans); font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lat-bench-wrap { height: 222px; border: 1px solid var(--line); }
+
+@media (max-width: 1080px) {
+  .lat .lab-card + .lab-card { margin-top: 8px; }
+}
+@media (max-width: 560px) {
+  .lab-section-head { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .lat-sweep-wrap { height: 250px; }
+  .lat-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lat-stat:nth-child(3) { border-left: 0; }
+  .lat-stat:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  .lat-bench-wrap { height: 190px; }
+}

@@ -44,6 +44,7 @@ enum class Status : uint8_t {
   Filled = 2,     // everything traded
   Cancelled = 3,  // nothing traded and nothing rests (IOC or market, no liquidity)
   Rejected = 4,
+  Pending = 5,    // sent through a gateway with latency; not at the exchange yet
 };
 
 enum class Reject : uint8_t {

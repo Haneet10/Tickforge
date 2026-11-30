@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "tf/backtest.hpp"
+#include "tf/bench.hpp"
 #include "tf/market.hpp"
 
 using namespace tf;
@@ -194,6 +195,16 @@ double* TF_EXPORT(tf_state)() {
   s[i++] = m.config().taker_fee;
   s[i++] = m.config().maker_rebate;                       // 60
   s[i++] = m.vol_multiplier();
+  const GatewayStats& gw = m.gateway_stats();
+  s[i++] = static_cast<double>(m.user_latency());         // 62, µs
+  s[i++] = static_cast<double>(m.user_jitter());
+  s[i++] = gw.in_flight;
+  s[i++] = static_cast<double>(gw.stale_fills);           // 65
+  s[i++] = static_cast<double>(gw.stale_volume);
+  s[i++] = static_cast<double>(gw.orders_sent);
+  s[i++] = static_cast<double>(gw.cancels_sent);
+  s[i++] = static_cast<double>(gw.cancel_misses);
+  s[i++] = gw.delivered ? gw.delay_sum / static_cast<double>(gw.delivered) : 0.0;  // 70, seconds
   return g_state;
 }
 
@@ -356,6 +367,12 @@ void TF_EXPORT(tf_dials)(double activity, double liquidity, double volatility, i
   d.informed = informed != 0;
 }
 
+/// One-way order latency and mean exponential jitter, in microseconds.
+void TF_EXPORT(tf_latency)(double latency_us, double jitter_us) {
+  g_market->set_user_latency(static_cast<Time>(std::clamp(latency_us, 0.0, 2e6)),
+                             static_cast<Time>(std::clamp(jitter_us, 0.0, 2e6)));
+}
+
 void TF_EXPORT(tf_breaker)(int enabled, double band) { g_market->set_breaker(enabled != 0, band); }
 
 // ----------------------------------------------------------- backtests ----
@@ -385,7 +402,8 @@ namespace {
 /// and then the attribution block (see write_attribution).
 /// Header: n, pnl, spread, inventory, fees, sharpe, max drawdown, volume,
 /// trades, maker share, max position, time in market, markout 1s, 5s, 30s,
-/// market move, seed, attribution block length.
+/// market move, seed, attribution block length, latency (s), stale volume,
+/// stale fills, orders sent, cancels sent, cancel misses.
 double* write_backtest(const BacktestResult& r) {
   const BacktestMetrics& k = r.metrics;
   const size_t n = r.equity.size();
@@ -410,6 +428,12 @@ double* write_backtest(const BacktestResult& r) {
   h[i++] = k.market_move;
   h[i++] = static_cast<double>(r.spec.seed);
   h[i++] = kAttrDoubles;
+  h[i++] = r.spec.latency;
+  h[i++] = static_cast<double>(k.gateway.stale_volume);
+  h[i++] = static_cast<double>(k.gateway.stale_fills);
+  h[i++] = static_cast<double>(k.gateway.orders_sent);
+  h[i++] = static_cast<double>(k.gateway.cancels_sent);
+  h[i++] = static_cast<double>(k.gateway.cancel_misses);
   write_attribution(h + kBacktestHeader + 3 * n, k.attribution);
   std::copy(r.equity.begin(), r.equity.end(), h + kBacktestHeader);
   std::copy(r.position.begin(), r.position.end(), h + kBacktestHeader + n);
@@ -417,8 +441,10 @@ double* write_backtest(const BacktestResult& r) {
   return h;
 }
 
-BacktestSpec make_spec(double seed, double warmup, double duration, int scenario, double scenario_at) {
+BacktestSpec make_spec(double seed, double warmup, double duration, int scenario, double scenario_at,
+                       double latency = 0) {
   BacktestSpec spec;
+  spec.latency = std::clamp(latency, 0.0, 2.0);
   spec.seed = static_cast<uint64_t>(std::max(1.0, seed));
   spec.warmup = std::clamp(warmup, 0.0, 3600.0);
   spec.duration = std::clamp(duration, 10.0, 3600.0);
@@ -437,8 +463,9 @@ double g_watch_state[8];
 
 /// Run one backtest in its own market. Returns the layout of write_backtest().
 double* TF_EXPORT(tf_backtest)(int strategy, double seed, double warmup, double duration, int scenario,
-                               double scenario_at, double p0, double p1, double p2, double p3, double p4) {
-  const BacktestSpec spec = make_spec(seed, warmup, duration, scenario, scenario_at);
+                               double scenario_at, double p0, double p1, double p2, double p3, double p4,
+                               double latency) {
+  const BacktestSpec spec = make_spec(seed, warmup, duration, scenario, scenario_at, latency);
   const double params[kMaxStrategyParams] = {p0, p1, p2, p3, p4};
   return write_backtest(run_backtest(strategy_id(strategy), params, spec));
 }
@@ -448,10 +475,10 @@ double* TF_EXPORT(tf_backtest)(int strategy, double seed, double warmup, double 
 /// terminal then plays back exactly the session tf_backtest() scored for the
 /// same seed, warm-up and parameters, however the frames slice time.
 void TF_EXPORT(tf_watch)(int strategy, double duration, int scenario, double scenario_at, double p0, double p1,
-                         double p2, double p3, double p4) {
+                         double p2, double p3, double p4, double latency) {
   const double params[kMaxStrategyParams] = {p0, p1, p2, p3, p4};
   auto w = std::make_unique<Watch>();
-  BacktestSpec spec = make_spec(1, 0, duration, scenario, scenario_at);
+  BacktestSpec spec = make_spec(1, 0, duration, scenario, scenario_at, latency);
   spec.seed = g_market->config().seed;
   w->strategy = make_strategy(strategy_id(strategy), params);
   w->session = std::make_unique<BacktestSession>(*g_market, *w->strategy, spec);
@@ -480,6 +507,37 @@ double* TF_EXPORT(tf_watch_state)() {
 double* TF_EXPORT(tf_watch_result)() {
   if (!g_watch || !g_watch->finished) return nullptr;
   return write_backtest(g_watch->session->finish());
+}
+
+// ------------------------------------------------------------ benchmark ----
+//
+// The native benchmark's workload (tf/bench.hpp), replayed here so the browser
+// can time the very same messages. JavaScript holds the clock: it calls
+// tf_bench_run() for one batch at a time and divides by the batch size.
+
+namespace {
+std::vector<BenchOp> g_bench_ops;
+std::unique_ptr<BenchRunner> g_bench;
+}  // namespace
+
+/// Builds the stream (once) and starts a pass. Returns messages per pass.
+int TF_EXPORT(tf_bench_prepare)() {
+  if (g_bench_ops.empty()) g_bench_ops = make_bench_stream(kBenchPass);
+  if (!g_bench) g_bench = std::make_unique<BenchRunner>(g_bench_ops);
+  g_bench->reset();
+  return static_cast<int>(kBenchPass);
+}
+int TF_EXPORT(tf_bench_batch)() { return static_cast<int>(kBenchBatch); }
+/// Starts a new pass on an empty book (call outside the timed region).
+void TF_EXPORT(tf_bench_reset)() { if (g_bench) g_bench->reset(); }
+/// Runs up to `count` messages of the current pass; returns how many ran.
+int TF_EXPORT(tf_bench_run)(int count) {
+  return g_bench ? static_cast<int>(g_bench->run(static_cast<size_t>(std::max(0, count)))) : 0;
+}
+/// Frees the stream (about 10 MB).
+void TF_EXPORT(tf_bench_free)() {
+  g_bench.reset();
+  std::vector<BenchOp>().swap(g_bench_ops);
 }
 
 }  // extern "C"

@@ -179,6 +179,33 @@ struct PnlBreakdown {
   int64_t pnl_samples = 0;
 };
 
+/// What the user's order gateway has seen since the last user_reset().
+///
+/// With latency switched on, an order or cancel the user sends reaches the
+/// exchange `latency` later. A cancel that is still on its way cannot stop a
+/// fill: those fills are "stale", and the volume they carry is what a slow
+/// market maker gives away to faster traders.
+struct GatewayStats {
+  int64_t orders_sent = 0;
+  int64_t cancels_sent = 0;
+  int64_t stale_fills = 0;    // fills on orders whose cancel was in flight
+  int64_t stale_volume = 0;
+  int64_t cancel_misses = 0;  // cancels that arrived after the order had gone
+  int64_t rejects = 0;        // orders refused on arrival (halt, price band)
+  double delay_sum = 0;       // seconds, summed over delivered messages
+  int64_t delivered = 0;
+  int in_flight = 0;          // messages on the wire right now
+};
+
+/// A user order as the user sees it: possibly still on its way to the exchange.
+struct UserOrderView {
+  Side side = Side::Buy;
+  Price price = 0;
+  Qty qty = 0;           // remaining at the exchange, or as sent while in flight
+  bool in_flight = false;
+  bool cancelling = false;  // a cancel has been sent and has not arrived
+};
+
 enum class AlgoStyle : uint8_t { Twap = 0, Pov = 1, Sweep = 2 };
 
 struct AlgoStatus {
@@ -232,6 +259,25 @@ class Market {
   void user_algo_cancel();
   /// Zero the user's account and statistics (the market keeps running).
   void user_reset();
+
+  /// One-way latency between the user and the exchange, in microseconds, plus
+  /// optional exponential jitter with the given mean. Orders and cancels from
+  /// the user (including the quoting bot, the algo and strategies) arrive in
+  /// the order they were sent. Market data is seen without delay, so set this
+  /// to the full reaction time (feed + decision + order path). Zero is the
+  /// default and behaves exactly as an instant connection.
+  void set_user_latency(Time latency, Time jitter = 0);
+  Time user_latency() const { return latency_; }
+  Time user_jitter() const { return jitter_; }
+  const GatewayStats& gateway_stats() const { return gw_; }
+  /// Looks up an order id returned by user_limit(), wherever the order is.
+  /// Returns false once it has left the book (filled, cancelled, rejected).
+  bool user_order(OrderId id, UserOrderView& out) const;
+  /// Lets the market run until every message on the wire has arrived.
+  void drain_user_gateway();
+  /// Ids handed out for orders sent while latency is on. They never collide
+  /// with exchange ids, which stay far below this.
+  static constexpr OrderId kClientIdBase = OrderId{1} << 52;
 
   void set_bot(bool enabled, const BotParams& params);
   BotStatus bot_status() const;
@@ -287,6 +333,7 @@ class Market {
   /// Fills younger than the longest horizon are marked at the current mid, so
   /// total_pnl == total.edge + total.adverse + residual - total.fees exactly.
   Attribution attribution();
+  /// Resting orders, then orders still in flight (queue_ahead == -1).
   int user_orders(UserOrder* out, int max) const;
   Qty user_qty_at(Price p) const;
 
@@ -346,6 +393,32 @@ class Market {
     int8_t dir;
     int8_t horizon;
   };
+
+  // Order gateway. A FIFO wire: arrival times never decrease.
+  struct Wire {
+    Time at;
+    Time sent;
+    bool cancel;
+    OrderId target;  // client id for orders; client or exchange id for cancels
+    NewOrder order;
+  };
+  struct ClientOrder {
+    OrderId client;
+    OrderId exch = 0;  // 0 until it has arrived and rests
+    Side side;
+    Price price;
+    Qty qty;
+    bool arrived = false;
+    int cancels_in_flight = 0;
+  };
+  bool gateway_active() const { return latency_ > 0 || jitter_ > 0 || !wire_.empty(); }
+  Result send(const NewOrder& order);
+  bool send_cancel(OrderId id);
+  void deliver();
+  ClientOrder* client_by_id(OrderId id);
+  const ClientOrder* client_by_id(OrderId id) const;
+  ClientOrder* client_by_exch(OrderId exch);
+  void prune_clients();
 
   void process_fills(double pre_mid);
   void record_trade(const Fill& f);
@@ -436,6 +509,15 @@ class Market {
   Attribution attr_;
   std::array<std::vector<AttrPending>, kAttrHorizons> attr_pending_;
   std::array<size_t, kAttrHorizons> attr_head_{};
+
+  Time latency_ = 0;
+  Time jitter_ = 0;
+  Rng wire_rng_;
+  std::vector<Wire> wire_;
+  size_t wire_head_ = 0;
+  std::vector<ClientOrder> clients_;
+  OrderId next_client_ = kClientIdBase;
+  GatewayStats gw_;
 
   QuotingBot* bot_ = nullptr;
   ExecutionAlgo* user_algo_ = nullptr;

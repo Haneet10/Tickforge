@@ -32,7 +32,8 @@ Market::Market(const Config& config)
       fund_anchor_(config.initial_price),
       last_(config.initial_price),
       high_(config.initial_price),
-      low_(config.initial_price) {
+      low_(config.initial_price),
+      wire_rng_(Rng::stream(config.seed, 0x6A7E)) {
   heap_.reserve(64);
   bars_.reserve(8192);
   samples_.reserve(8192);
@@ -130,7 +131,8 @@ void Market::step(Time dt) {
   const Time end = now_ + dt;
   for (;;) {
     const Time agent_at = heap_.empty() ? INT64_MAX : heap_.front().at;
-    const Time next = std::min({agent_at, next_tick_, bar_end_});
+    const Time wire_at = wire_head_ < wire_.size() ? wire_[wire_head_].at : INT64_MAX;
+    const Time next = std::min({agent_at, next_tick_, bar_end_, wire_at});
     if (next > end) break;
     now_ = next;
     // Ties resolve in a fixed order so runs are reproducible.
@@ -139,6 +141,8 @@ void Market::step(Time dt) {
       next_tick_ += kTick;
     } else if (next == bar_end_) {
       close_second();
+    } else if (next == wire_at) {
+      deliver();
     } else {
       std::pop_heap(heap_.begin(), heap_.end(), std::greater<Wake>());
       Agent* agent = heap_.back().agent;
@@ -188,6 +192,7 @@ void Market::tick_housekeeping() {
     markout_head_ = 0;
   }
   mature_attribution(m);
+  if (!clients_.empty()) prune_clients();
 
   if (!halted()) {
     if (was_halted_) {
@@ -333,10 +338,22 @@ void Market::process_fills(double pre_mid) {
       pnl_.max_short = std::min(pnl_.max_short, accounts_[0].position);
       const double fee = is_maker ? -cfg_.maker_rebate * f.qty : cfg_.taker_fee * f.qty;
       attribute_fill(f, is_maker, user_dir, pre_mid, fee);
+      OrderId shown = is_maker ? f.maker_id : f.taker_id;
+      if (is_maker && !clients_.empty()) {
+        if (const ClientOrder* c = client_by_exch(f.maker_id)) {
+          shown = c->client;
+          // The user had already asked to pull this order; the cancel was
+          // still on the wire when someone faster traded with it.
+          if (c->cancels_in_flight > 0) {
+            gw_.stale_fills += 1;
+            gw_.stale_volume += f.qty;
+          }
+        }
+      }
       user_fills_[user_fill_count_++ % kFillRing] = {
           seconds(), user_dir > 0 ? 0.0 : 1.0, static_cast<double>(f.price),
           static_cast<double>(f.qty), is_maker ? 1.0 : 0.0, pre_mid, fee,
-          static_cast<double>(is_maker ? f.maker_id : f.taker_id)};
+          static_cast<double>(shown)};
       for (int h = 0; h < 3; ++h) {
         // Keep the queue ordered by due time: horizons are inserted shortest
         // first and each horizon's entries arrive in time order.
@@ -426,14 +443,15 @@ double Market::vol_multiplier() const {
 // ----------------------------------------------------------------- user ----
 
 Result Market::user_limit(Side side, Price price, Qty qty, TimeInForce tif, bool post_only) {
-  return submit({0, side, OrderType::Limit, tif, post_only, price, qty});
+  return send({0, side, OrderType::Limit, tif, post_only, price, qty});
 }
 
 Result Market::user_market(Side side, Qty qty) {
-  return submit({0, side, OrderType::Market, TimeInForce::IOC, false, kNoPrice, qty});
+  return send({0, side, OrderType::Market, TimeInForce::IOC, false, kNoPrice, qty});
 }
 
 bool Market::user_cancel(OrderId id) {
+  if (gateway_active()) return send_cancel(id);
   for (size_t i = 0; i < user_open_.size(); ++i) {
     if (user_open_[i] != id) continue;
     user_open_.erase(user_open_.begin() + static_cast<std::ptrdiff_t>(i));
@@ -444,6 +462,14 @@ bool Market::user_cancel(OrderId id) {
 }
 
 int Market::user_cancel_all() {
+  if (gateway_active()) {
+    int n = 0;
+    const std::vector<OrderId> live = user_open_;
+    for (OrderId id : live) n += send_cancel(id) ? 1 : 0;
+    for (size_t i = 0; i < clients_.size(); ++i)
+      if (!clients_[i].arrived) n += send_cancel(clients_[i].client) ? 1 : 0;
+    return n;
+  }
   int n = 0;
   for (OrderId id : user_open_) n += cancel(id) ? 1 : 0;
   user_open_.clear();
@@ -468,7 +494,14 @@ void Market::user_algo_cancel() { user_algo_->stop(); }
 AlgoStatus Market::user_algo_status() const { return user_algo_->status(); }
 
 void Market::user_reset() {
-  user_cancel_all();
+  // A reset is administrative and instant: whatever is on the wire is dropped.
+  wire_.clear();
+  wire_head_ = 0;
+  clients_.clear();
+  gw_ = {};
+  for (OrderId id : user_open_) cancel(id);
+  user_open_.clear();
+  user_open_original_.clear();
   user_algo_->stop();
   accounts_[0] = {};
   pnl_ = {};
@@ -479,6 +512,171 @@ void Market::user_reset() {
   attr_head_ = {};
   user_mark_ = mid();
   last_sample_pnl_ = 0;
+}
+
+// -------------------------------------------------------------- gateway ----
+
+void Market::set_user_latency(Time latency, Time jitter) {
+  latency_ = std::clamp<Time>(latency, 0, 10 * kSecond);
+  jitter_ = std::clamp<Time>(jitter, 0, 10 * kSecond);
+}
+
+Market::ClientOrder* Market::client_by_id(OrderId id) {
+  for (ClientOrder& c : clients_)
+    if (c.client == id) return &c;
+  return nullptr;
+}
+
+const Market::ClientOrder* Market::client_by_id(OrderId id) const {
+  for (const ClientOrder& c : clients_)
+    if (c.client == id) return &c;
+  return nullptr;
+}
+
+Market::ClientOrder* Market::client_by_exch(OrderId exch) {
+  if (exch == 0) return nullptr;
+  for (ClientOrder& c : clients_)
+    if (c.exch == exch) return &c;
+  return nullptr;
+}
+
+void Market::prune_clients() {
+  clients_.erase(std::remove_if(clients_.begin(), clients_.end(),
+                                [&](const ClientOrder& c) {
+                                  return c.arrived && c.cancels_in_flight == 0 &&
+                                         (c.exch == 0 || !book_.find(c.exch));
+                                }),
+                 clients_.end());
+}
+
+Result Market::send(const NewOrder& order) {
+  if (!gateway_active()) return submit(order);
+  // Anything due by now lands first, so the wire stays first in, first out.
+  while (wire_head_ < wire_.size() && wire_[wire_head_].at <= now_) deliver();
+  if (latency_ == 0 && jitter_ == 0 && wire_.empty()) return submit(order);
+
+  Time delay = latency_;
+  if (jitter_ > 0) delay += static_cast<Time>(wire_rng_.exponential(1.0 / static_cast<double>(jitter_)));
+  Time at = now_ + std::max<Time>(delay, 1);
+  if (!wire_.empty()) at = std::max(at, wire_.back().at);
+
+  const OrderId id = next_client_++;
+  wire_.push_back({at, now_, false, id, order});
+  clients_.push_back({id, 0, order.side, order.price, order.qty, false, 0});
+  gw_.orders_sent += 1;
+  gw_.in_flight = static_cast<int>(wire_.size() - wire_head_);
+
+  Result r;
+  r.id = id;
+  r.status = Status::Pending;
+  const bool rests = order.type == OrderType::Limit && order.tif == TimeInForce::GTC;
+  r.resting = rests ? order.qty : 0;
+  return r;
+}
+
+bool Market::send_cancel(OrderId id) {
+  while (wire_head_ < wire_.size() && wire_[wire_head_].at <= now_) deliver();
+  ClientOrder* c = client_by_id(id);
+  if (!c) c = client_by_exch(id);
+  if (!c) {
+    // An order placed before latency was switched on: adopt it.
+    const OrderBook::Order* o = book_.find(id);
+    if (!o || o->trader != 0) return false;
+    clients_.push_back({id, id, o->side, o->price, o->qty, true, 0});
+    c = &clients_.back();
+  }
+  if (c->cancels_in_flight > 0) return true;  // already on its way
+  if (c->arrived && (c->exch == 0 || !book_.find(c->exch))) return false;
+  if (latency_ == 0 && jitter_ == 0 && wire_.empty()) {
+    // Connection is instant again and nothing is queued ahead of us.
+    const OrderId exch = c->exch;
+    for (size_t i = 0; i < user_open_.size(); ++i) {
+      if (user_open_[i] != exch) continue;
+      user_open_.erase(user_open_.begin() + static_cast<std::ptrdiff_t>(i));
+      user_open_original_.erase(user_open_original_.begin() + static_cast<std::ptrdiff_t>(i));
+      break;
+    }
+    const bool ok = cancel(exch);
+    prune_clients();
+    return ok;
+  }
+
+  Time delay = latency_;
+  if (jitter_ > 0) delay += static_cast<Time>(wire_rng_.exponential(1.0 / static_cast<double>(jitter_)));
+  Time at = now_ + std::max<Time>(delay, 1);
+  if (!wire_.empty()) at = std::max(at, wire_.back().at);
+  wire_.push_back({at, now_, true, c->client, {}});
+  c->cancels_in_flight += 1;
+  gw_.cancels_sent += 1;
+  gw_.in_flight = static_cast<int>(wire_.size() - wire_head_);
+  return true;
+}
+
+void Market::deliver() {
+  const Wire w = wire_[wire_head_++];
+  if (wire_head_ == wire_.size()) {
+    wire_.clear();
+    wire_head_ = 0;
+  }
+  gw_.in_flight = static_cast<int>(wire_.size() - wire_head_);
+  gw_.delay_sum += static_cast<double>(now_ - w.sent) * 1e-6;
+  gw_.delivered += 1;
+
+  ClientOrder* c = client_by_id(w.target);
+  if (!w.cancel) {
+    const Result r = submit(w.order);
+    if (!r.ok()) gw_.rejects += 1;
+    if ((c = client_by_id(w.target))) {
+      c->arrived = true;
+      c->exch = r.resting > 0 ? r.id : 0;
+    }
+  } else {
+    const OrderId exch = c ? c->exch : w.target;
+    if (c) c->cancels_in_flight -= 1;
+    bool ok = false;
+    for (size_t i = 0; exch && i < user_open_.size(); ++i) {
+      if (user_open_[i] != exch) continue;
+      user_open_.erase(user_open_.begin() + static_cast<std::ptrdiff_t>(i));
+      user_open_original_.erase(user_open_original_.begin() + static_cast<std::ptrdiff_t>(i));
+      ok = cancel(exch);
+      break;
+    }
+    if (!ok) gw_.cancel_misses += 1;
+  }
+  prune_clients();
+}
+
+void Market::drain_user_gateway() {
+  // Bounded: the wire can hold at most a few seconds of messages.
+  for (int guard = 0; guard < 100000 && wire_head_ < wire_.size(); ++guard) {
+    const Time at = wire_[wire_head_].at;
+    step(std::max<Time>(at - now_, 0) + 1);
+  }
+}
+
+bool Market::user_order(OrderId id, UserOrderView& out) const {
+  if (const ClientOrder* c = client_by_id(id)) {
+    out.cancelling = c->cancels_in_flight > 0;
+    if (!c->arrived) {
+      out.side = c->side;
+      out.price = c->price;
+      out.qty = c->qty;
+      out.in_flight = true;
+      return true;
+    }
+    id = c->exch;
+  } else {
+    out.cancelling = false;
+    for (const ClientOrder& k : clients_)
+      if (k.exch == id && id) out.cancelling = k.cancels_in_flight > 0;
+  }
+  const OrderBook::Order* o = id ? book_.find(id) : nullptr;
+  if (!o || o->trader != 0) return false;
+  out.side = o->side;
+  out.price = o->price;
+  out.qty = o->qty;
+  out.in_flight = false;
+  return true;
 }
 
 void Market::set_bot(bool enabled, const BotParams& params) {
@@ -514,9 +712,20 @@ int Market::user_orders(UserOrder* out, int max) const {
       if (other.id == o->id) reached = true;
       if (!reached) ahead += other.qty;
     });
-    out[n++] = {static_cast<double>(o->id), o->side == Side::Buy ? 0.0 : 1.0,
+    OrderId shown = o->id;
+    for (const ClientOrder& c : clients_)
+      if (c.exch == o->id) shown = c.client;
+    out[n++] = {static_cast<double>(shown), o->side == Side::Buy ? 0.0 : 1.0,
                 static_cast<double>(o->price), static_cast<double>(o->qty),
                 static_cast<double>(user_open_original_[i]), static_cast<double>(ahead)};
+  }
+  // Orders still on their way to the exchange: no queue position yet (-1).
+  for (size_t i = 0; i < clients_.size() && n < max; ++i) {
+    const ClientOrder& c = clients_[i];
+    if (c.arrived || c.price == kNoPrice) continue;
+    out[n++] = {static_cast<double>(c.client), c.side == Side::Buy ? 0.0 : 1.0,
+                static_cast<double>(c.price), static_cast<double>(c.qty),
+                static_cast<double>(c.qty), -1.0};
   }
   return n;
 }

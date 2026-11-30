@@ -272,11 +272,11 @@ export class Dock {
         if (key !== openKey) {
           openKey = key;
           open.replaceChildren(...app.orders.map((o) =>
-            h('tr',
+            h(o.queueAhead < 0 ? 'tr.in-flight' : 'tr',
               h(`td.${o.side === Side.Buy ? 'up' : 'down'}`, o.side === Side.Buy ? 'BUY' : 'SELL'),
               h('td', px(o.price)),
               h('td', o.remaining === o.original ? qty(o.remaining) : `${qty(o.remaining)} / ${qty(o.original)}`),
-              h('td', o.queueAhead ? qty(o.queueAhead) : 'first in line'),
+              h('td', o.queueAhead < 0 ? 'in flight' : o.queueAhead ? qty(o.queueAhead) : 'first in line'),
               h('td', h('button.x-btn', { type: 'button', 'data-id': o.id, 'aria-label': 'Cancel order' }, '✕')))));
           openTbl.hidden = app.orders.length === 0;
           openEmpty.hidden = app.orders.length > 0;

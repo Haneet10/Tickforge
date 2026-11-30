@@ -5,3 +5,4 @@ web/public/tickforge.wasm
 .DS_Store
 *.log
 .zig-cache/
+web/public/bench-native.json

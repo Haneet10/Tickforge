@@ -123,6 +123,8 @@ export class App {
   driver: Driver | null = null;
   /** Suppresses toasts while a replay fast-forwards. */
   private quiet = 0;
+  /** The connection the user chose, kept across restarts (µs, one way). */
+  private latencyUs = 0;
 
   warmup = { seconds: WARMUP_SECONDS, ms: 0, messages: 0 };
   /** Simulated second at which the user's session (and the visible day) began. */
@@ -157,6 +159,7 @@ export class App {
     this.bot.enabled = false;
     this.log = emptyLog(seed, warmupSeconds);
     this.act(this.dialsAction()); // the session starts with whatever dials are set
+    if (this.latencyUs > 0) this.act(['G', this.latencyUs, 0]); // and the same connection
     this.pull();
     this.emit('restart');
   }
@@ -318,6 +321,8 @@ export class App {
       this.toast(`${verb} ${qty(r.filled)} @ ${px(r.avgPrice)}, ${qty(r.resting)} resting`, side === Side.Buy ? 'up' : 'down');
     } else if (r.filled > 0) {
       this.toast(`${verb} ${qty(r.filled)} @ ${px(r.avgPrice)}${kind === 'market' ? this.slippageNote(side, r) : ''}`, side === Side.Buy ? 'up' : 'down');
+    } else if (r.status === Status.Pending) {
+      this.toast(`Sent ${side === Side.Buy ? 'buy' : 'sell'} · reaches the exchange in ${Math.round(this.s.latency / 1000)} ms`, 'info');
     } else if (r.status === Status.Cancelled) {
       this.toast('Nothing traded: no liquidity at that price', 'warn');
     }
@@ -373,6 +378,10 @@ export class App {
       case 'D':
         this.dials = { activity: a[1], liquidity: a[2], volatility: a[3], momentum: a[4] !== 0, informed: a[5] !== 0, breaker: a[6] !== 0 };
         this.emit('dials');
+        break;
+      case 'G':
+        this.latencyUs = a[1];
+        this.toast(a[1] > 0 ? `Orders now take ${Math.round(a[1] / 1000)} ms to reach the exchange` : 'Co-located: orders arrive instantly', 'info');
         break;
       case 'S': {
         const sc = SCENARIOS[a[1]];
@@ -435,6 +444,12 @@ export class App {
     const i = SCENARIOS.findIndex((x) => x.id === id);
     if (i < 0 || this.challengeActive) return;
     this.act(['S', i]);
+  }
+
+  /** One-way order latency in milliseconds (recorded, so replays match). */
+  setLatency(ms: number): void {
+    if (Math.round(this.s.latency / 1000) === ms) return;
+    this.act(['G', Math.round(ms * 1000), 0]);
   }
 
   setSpeed(speed: number): void {

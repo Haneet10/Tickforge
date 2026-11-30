@@ -25,6 +25,8 @@ export const enum Status {
   Filled = 2,
   Cancelled = 3,
   Rejected = 4,
+  /** Sent with latency switched on: still travelling to the exchange. */
+  Pending = 5,
 }
 
 export const enum AlgoStyle {
@@ -118,6 +120,17 @@ export interface MarketState {
   takerFee: number;
   makerRebate: number;
   volMultiplier: number;
+  /** One-way order latency and mean jitter, microseconds. */
+  latency: number;
+  jitter: number;
+  inFlight: number;
+  staleFills: number;
+  staleVolume: number;
+  ordersSent: number;
+  cancelsSent: number;
+  cancelMisses: number;
+  /** Average time from send to arrival, seconds. */
+  meanDelay: number;
 }
 
 export interface Level {
@@ -153,6 +166,7 @@ export interface OpenOrder {
   price: number;
   remaining: number;
   original: number;
+  /** Shares ahead at this price, or -1 while the order is still in flight. */
   queueAhead: number;
 }
 
@@ -187,7 +201,7 @@ interface Exports {
   tf_now(): number;
   tf_step_to(micros: number): void;
   tf_watch(strategy: number, duration: number, scenario: number, scenarioAt: number,
-    p0: number, p1: number, p2: number, p3: number, p4: number): void;
+    p0: number, p1: number, p2: number, p3: number, p4: number, latency: number): void;
   tf_watch_state(): number;
   tf_watch_result(): number;
   tf_state(): number;
@@ -224,10 +238,16 @@ interface Exports {
   tf_vol_burst(seconds: number, multiple: number): void;
   tf_dials(activity: number, liquidity: number, volatility: number, momentum: number, informed: number): void;
   tf_breaker(enabled: number, band: number): void;
+  tf_latency(latencyUs: number, jitterUs: number): void;
+  tf_bench_prepare(): number;
+  tf_bench_batch(): number;
+  tf_bench_reset(): void;
+  tf_bench_run(count: number): number;
+  tf_bench_free(): void;
   tf_catalog(): number;
   tf_catalog_len(): number;
   tf_backtest(strategy: number, seed: number, warmup: number, duration: number, scenario: number, scenarioAt: number,
-    p0: number, p1: number, p2: number, p3: number, p4: number): number;
+    p0: number, p1: number, p2: number, p3: number, p4: number, latency: number): number;
 }
 
 let compiled: Promise<WebAssembly.Module> | null = null;
@@ -281,6 +301,8 @@ export interface BacktestSpec {
   duration: number;
   scenario: number;
   scenarioAt: number;
+  /** One-way order latency, seconds. 0 or absent is an instant connection. */
+  latency?: number;
 }
 
 export interface BacktestRun {
@@ -300,6 +322,12 @@ export interface BacktestRun {
   markout: [number, number, number]; // ticks per share
   marketMove: number; // dollars per share
   attribution: Attribution;
+  latency: number; // seconds
+  staleVolume: number; // shares filled while a cancel was in flight
+  staleFills: number;
+  ordersSent: number;
+  cancelsSent: number;
+  cancelMisses: number;
   equity: Float64Array; // dollars, one per second
   position: Float64Array;
   mid: Float64Array;
@@ -369,7 +397,7 @@ export class Engine {
   }
 
   state(): MarketState {
-    const s = this.f64(this.x.tf_state(), 62);
+    const s = this.f64(this.x.tf_state(), 71);
     return {
       time: s[0], last: s[1], bid: s[2], ask: s[3], bidQty: s[4], askQty: s[5], mid: s[6], micro: s[7],
       fundamental: s[8], sigma: s[9], volume: s[10], trades: s[11], messages: s[12], vwap: s[13],
@@ -384,6 +412,8 @@ export class Engine {
       algoArrival: s[49], algoAvg: s[50], algoShortfall: s[51],
       barCount: s[52], barBase: s[53], tapeCount: s[54], fillCount: s[55], eventCount: s[56],
       flow: s[57], sigmaSlow: s[58], takerFee: s[59], makerRebate: s[60], volMultiplier: s[61],
+      latency: s[62], jitter: s[63], inFlight: s[64], staleFills: s[65], staleVolume: s[66],
+      ordersSent: s[67], cancelsSent: s[68], cancelMisses: s[69], meanDelay: s[70],
     };
   }
 
@@ -532,6 +562,43 @@ export class Engine {
   breaker(enabled: boolean, band: number): void {
     this.x.tf_breaker(enabled ? 1 : 0, band);
   }
+  /** One-way order latency and mean exponential jitter, in microseconds. */
+  latency(latencyUs: number, jitterUs = 0): void {
+    this.x.tf_latency(Math.max(0, Math.round(latencyUs)), Math.max(0, Math.round(jitterUs)));
+  }
+
+  // ---------------------------------------------------------- benchmark ----
+
+  /**
+   * Times the native benchmark's message stream (engine/include/tf/bench.hpp)
+   * in this engine, one batch per clock reading. Returns per-message cost in
+   * nanoseconds for each batch. `onBatch` may return false to stop early.
+   */
+  async bench(passes: number, onBatch?: (nsPerMessage: number, done: number, total: number) => boolean | void): Promise<number[]> {
+    const perPass = this.x.tf_bench_prepare();
+    const batch = this.x.tf_bench_batch();
+    const batchesPerPass = Math.ceil(perPass / batch);
+    const total = passes * batchesPerPass;
+    const out: number[] = [];
+    try {
+      for (let p = 0; p < passes; p++) {
+        this.x.tf_bench_reset();
+        for (let b = 0; b < batchesPerPass; b++) {
+          const t0 = performance.now();
+          const n = this.x.tf_bench_run(batch);
+          const ms = performance.now() - t0;
+          if (n === 0) break;
+          out.push((ms * 1e6) / n);
+          if (onBatch?.(out[out.length - 1], out.length, total) === false) return out;
+        }
+        // Yield between passes so the thread can take messages.
+        await new Promise((r) => setTimeout(r));
+      }
+    } finally {
+      this.x.tf_bench_free();
+    }
+    return out;
+  }
 
   // ---------------------------------------------------------- backtests ----
 
@@ -544,7 +611,7 @@ export class Engine {
   /** Runs a whole session in a fresh market; the live market is untouched. */
   backtest(b: BacktestSpec): BacktestRun {
     const p = [...b.params, 0, 0, 0, 0, 0];
-    return this.readBacktest(this.x.tf_backtest(b.strategy, b.seed, b.warmup, b.duration, b.scenario, b.scenarioAt, p[0], p[1], p[2], p[3], p[4]));
+    return this.readBacktest(this.x.tf_backtest(b.strategy, b.seed, b.warmup, b.duration, b.scenario, b.scenarioAt, p[0], p[1], p[2], p[3], p[4], b.latency ?? 0));
   }
 
   /**
@@ -555,7 +622,7 @@ export class Engine {
    */
   watch(spec: Omit<BacktestSpec, 'seed' | 'warmup'>): void {
     const p = [...spec.params, 0, 0, 0, 0, 0];
-    this.x.tf_watch(spec.strategy, spec.duration, spec.scenario, spec.scenarioAt, p[0], p[1], p[2], p[3], p[4]);
+    this.x.tf_watch(spec.strategy, spec.duration, spec.scenario, spec.scenarioAt, p[0], p[1], p[2], p[3], p[4], spec.latency ?? 0);
   }
 
   watchState(): WatchState {
@@ -578,6 +645,7 @@ export class Engine {
       seconds: head[0], pnl: head[1], spread: head[2], inventory: head[3], fees: head[4], sharpe: head[5],
       maxDrawdown: head[6], volume: head[7], trades: head[8], makerShare: head[9], maxPosition: head[10],
       timeInMarket: head[11], markout: [head[12], head[13], head[14]], marketMove: head[15], seed: head[16], attribution,
+      latency: head[18], staleVolume: head[19], staleFills: head[20], ordersSent: head[21], cancelsSent: head[22], cancelMisses: head[23],
       equity: series.subarray(0, n), position: series.subarray(n, 2 * n), mid: series.subarray(2 * n, 3 * n),
     };
   }
