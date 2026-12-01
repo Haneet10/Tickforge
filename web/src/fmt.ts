@@ -13,7 +13,7 @@ export function qty(n: number): string {
   return int.format(Math.round(n));
 }
 
-/** Compact quantity: 1,234 -> 1.2K, 3,400,000 -> 3.40M. */
+/** Compact quantity: 1,234 -> 1,234, 12,345 -> 12.3K, 3,400,000 -> 3.40M. */
 export function compact(n: number): string {
   const a = Math.abs(n);
   if (a >= 1e9) return (n / 1e9).toFixed(2) + 'B';
@@ -32,16 +32,23 @@ export function money(ticks: number, sign = true): string {
   return body;
 }
 
-export function signed(n: number, digits = 0): string {
-  const body = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  if (n > 0) return '+' + body;
-  if (n < 0) return '−' + body;
-  return body;
+/** Sign of n as shown at `digits` decimals, so 0.004 at 2 dp reads "0.00", not "+0.00". */
+function shownSign(n: number, digits: number): string {
+  const r = Number(Math.abs(n).toFixed(digits));
+  if (r === 0) return '';
+  return n > 0 ? '+' : '−';
 }
 
+/** Signed number: 1234 -> "+1,234", -0.5 at 1 dp -> "−0.5". */
+export function signed(n: number, digits = 0): string {
+  const body = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return shownSign(n, digits) + body;
+}
+
+/** Fraction as a signed percentage: 0.0125 -> "+1.25%". */
 export function pct(fraction: number, digits = 2): string {
   const v = fraction * 100;
-  return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(digits) + '%';
+  return shownSign(v, digits) + Math.abs(v).toFixed(digits) + '%';
 }
 
 /** Up / down / flat class for a signed number. */
