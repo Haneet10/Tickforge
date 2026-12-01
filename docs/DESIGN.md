@@ -228,11 +228,23 @@ At the end of a backtest the runner lets everything on the wire land, then close
 
 The benchmark's message stream lives in `tf/bench.hpp` and is compiled into both `tf_bench` and the WebAssembly module. Browsers coarsen `performance.now()` to around 0.1 ms to blunt timing attacks, far above the 30 to 60 ns a message takes, so both sides time batches of 65,536 messages (a few milliseconds each) and report the per-message cost of each batch: 256 batches over 64 passes of a 262,144-message stream, each pass on a fresh book. The site build runs `tf_bench --json` on the GitHub runner and ships the result next to the page, so the lab compares the visitor's browser with native code compiled with `-O3` on the same stream. Batch averages hide per-message tails; `tf_bench` without `--json` also prints the per-message percentiles.
 
-## 10. What this is not
+## 10. Parameter sweeps and overfitting
+
+Every strategy has knobs, and a grid search over them on a fixed set of sessions always finds a winner, even when every setting is equally worthless: the maximum of many noisy estimates is biased upwards. The tuning tools are built to measure that bias rather than hide it. The analysis lives in `tf/overfit.hpp` (used by `tf_backtest --grid`) and is mirrored in `web/src/lab/overfit.ts`; both are tested against the same hand-worked matrices.
+
+**Grid.** `grid_values` spreads n values over a parameter's range and snaps them to its step. Ranges spanning a factor of ten or more (risk aversion 0.005 to 0.6, moving-average windows 10 to 600 s) are log-spaced, so the low end is not squeezed into one column; narrower ranges are linear; both ends are always included and duplicates collapse. Every cell runs on the same seeds, so cells differ only in their parameters.
+
+**Walk-forward split.** The first half of the seeds is the fitting set and the second half the test set. The cell with the best fitting mean is the "fitted best"; its test mean is what that choice would really have earned. The view also reports its rank among all cells on the test half, the best test cell (only knowable in hindsight), and the least-squares slope of test means on fitting means across cells: near 1 the map's differences are real, near 0 they are noise. Seeds stand in for time here because each seed is an independent session of the same market; there is no regime drift to walk through.
+
+**Probability of backtest overfitting.** Combinatorially symmetric cross-validation (Bailey, Borwein, López de Prado and Zhu, 2017) cuts the seeds into S contiguous blocks (S = 8 when there are enough seeds) and, for each of the C(S, S/2) ways to pick half the blocks as in-sample, finds the in-sample winner and its relative rank w = rank / (N + 1) among the N cells out of sample, ties sharing their average rank. PBO is the share of splits with logit ln(w / (1 − w)) ≤ 0, i.e. where the winner lands in the bottom half. The paper uses Sharpe ratio as the performance measure; here it is mean P&L per session, since sessions are independent and equally long.
+
+**What it shows.** On 24 seeds of five calm minutes, 7 × 7 grids give three different stories: the Avellaneda-Stoikov maker's map has real structure (low risk aversion and short horizons win, the test mean matches the fitted one, slope about 0.6); mean reversion over window × entry looks profitable in one corner when fitted, but its best cell made +$37 fitted and −$8 unseen; the trend follower's best cell on fast × slow makes +$85 fitted and −$29 unseen in `tf_backtest` on 16 seeds. The lab runs the grid on a pool of up to four Web Workers, each with its own engine instance, and deals cells round-robin so the map fills in reading order.
+
+## 11. What this is not
 
 Tickforge is a simulation. The agents are simple models, not calibrated to any real stock, and the results are not evidence that any strategy would make money in a real market. Its purpose is to show the mechanics of a limit order market accurately and to make them visible.
 
-## 11. References
+## 12. References
 
 - Avellaneda, M. and Stoikov, S. (2008). High-frequency trading in a limit order book. *Quantitative Finance* 8(3).
 - Kyle, A. S. (1985). Continuous auctions and insider trading. *Econometrica* 53(6).
@@ -241,3 +253,5 @@ Tickforge is a simulation. The agents are simple models, not calibrated to any r
 - U.S. CFTC and SEC (2010). Findings regarding the market events of May 6, 2010.
 - Budish, E., Cramton, P. and Shim, J. (2015). The high-frequency trading arms race: frequent batch auctions as a market design response. *Quarterly Journal of Economics* 130(4).
 - Baron, M., Brogaard, J., Hagströmer, B. and Kirilenko, A. (2019). Risk and return in high-frequency trading. *Journal of Financial and Quantitative Analysis* 54(3).
+- Bailey, D. H., Borwein, J. M., López de Prado, M. and Zhu, Q. J. (2017). The probability of backtest overfitting. *Journal of Computational Finance* 20(4).
+- Bailey, D. H. and López de Prado, M. (2014). The deflated Sharpe ratio: correcting for selection bias, backtest overfitting and non-normality. *Journal of Portfolio Management* 40(5).

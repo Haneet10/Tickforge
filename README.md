@@ -20,6 +20,7 @@ Nothing on the screen is a recording or a random walk. Every candle is built fro
 | **Backtest strategies** | The Strategy lab runs four strategies through dozens of simulated sessions on a background thread and shows every outcome, not one lucky run. |
 | **See where the money came from** | Every fill is tagged with who was on the other side and followed for a minute. A waterfall splits P&L into spread, adverse selection, later inventory and fees; a signature plot shows who picked you off. |
 | **Feel the speed race** | Give your orders 10 to 250 ms of latency and watch quotes you are cancelling get traded anyway. The lab prices every millisecond, and times the engine in your browser against native code. |
+| **Tune without fooling yourself** | Search two parameters on a heat map, then score the winner on sessions it never saw. A walk-forward split and the probability of backtest overfitting say how much of the best cell was luck. |
 | **Replay and share** | Every session is recorded as its seed plus your actions. Scrub back through it, send it as a link, or open any lab session and watch the strategy trade it order by order. |
 
 ![A flash crash, and who paid for it](docs/img/flash-crash.png)
@@ -72,6 +73,25 @@ $ ./build/tf_backtest quoting --seeds 20 --attribution
         retail                  1.42   0.37   0.38   0.58   0.65   0.71   0.79   0.86
         informed                1.17   0.21  -0.23  -0.82  -1.73  -3.37  -3.39  -3.75
 ```
+
+### Tuning without fooling yourself
+
+![Tuning the mean-reversion strategy: the best cell on the fitting sessions loses money on unseen ones](docs/img/tuning.png)
+
+Pick two parameters and the lab runs every pair of values on a 5×5 to 9×9 grid, a few thousand sessions spread over a pool of Web Workers in a few seconds. Half the seeds choose the best cell; the other half, which the search never saw, score it. The heat map shows either half, and the scatter puts each cell's fitted P&L against its unseen P&L: real structure lines up along the diagonal, luck collapses into a flat cloud, and the dotted drop on the fitted best shows how far its promise fell. Above, mean reversion's best cell made $37 a session when fitted and lost $8 on new sessions. The same search on the market maker keeps its edge.
+
+The verdict also reports the probability of backtest overfitting (Bailey, Borwein, López de Prado and Zhu, 2017): split the seeds into eight blocks, take every one of the 70 ways to use half of them for fitting, and count how often the winner lands in the bottom half of the rest. Click any cell to load its values into the strategy.
+
+```
+$ ./build/tf_backtest momentum --grid fast,slow --seeds 16 --minutes 5
+  Walk-forward (fit on seeds 1000-1007, test on 1008-1015):
+    best in sample      fast=1, slow=5               $85 a session
+    same, out of sample                              -$29 a session (ranks 28% of the grid)
+    best out of sample  fast=2, slow=5               $17 (only knowable in hindsight)
+    slope of out-of-sample on in-sample means: 0.18 (1 = differences are real, 0 = noise)
+```
+
+The method, with hand-worked tests: [docs/DESIGN.md](docs/DESIGN.md#10-parameter-sweeps-and-overfitting).
 
 ### What latency costs
 
@@ -160,6 +180,7 @@ cmake --build build
 ./build/tf_bench
 ./build/tf_simulate 600 7 crash     # ten simulated minutes, seed 7, with a flash crash
 ./build/tf_backtest                 # every strategy across 20 sessions
+./build/tf_backtest quoting --grid gamma,horizon   # tune two parameters, then test out of sample
 ```
 
 The web terminal (needs Python and Node 20 or newer):
@@ -180,7 +201,7 @@ engine/tests        unit tests, reference book, fuzzer, market tests
 engine/bench        throughput and latency benchmark
 engine/tools        headless simulator and backtester for the command line
 web/src             the terminal: TypeScript and canvas, no framework
-web/src/lab         the Strategy lab and its Web Worker
+web/src/lab         the Strategy lab, its Web Workers and the tuning maths
 web/src/replay      session recording, the replay player and scrubber, share links
 docs/DESIGN.md      design notes
 docs/roadmap.md     what is being built next

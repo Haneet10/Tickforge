@@ -14,7 +14,8 @@ add_library(tickforge
   src/order_book.cpp
   src/market.cpp
   src/agents.cpp
-  src/backtest.cpp)
+  src/backtest.cpp
+  src/overfit.cpp)
 target_include_directories(tickforge PUBLIC include)
 target_compile_options(tickforge PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -31,7 +32,8 @@ add_executable(tf_tests
   tests/test_market.cpp
   tests/test_backtest.cpp
   tests/test_attribution.cpp
-  tests/test_latency.cpp)
+  tests/test_latency.cpp
+  tests/test_overfit.cpp)
 target_link_libraries(tf_tests PRIVATE tickforge)
 
 add_executable(tf_bench bench/bench_book.cpp)

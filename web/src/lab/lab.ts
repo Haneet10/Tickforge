@@ -10,6 +10,7 @@ import { sumAttribution } from '../attribution';
 import { AttributionView } from '../ui/attribution-view';
 import type { LabReply, LabRequest } from './worker';
 import { LatencyView } from './latency';
+import { TuningView, type TuneContext } from './tuning';
 
 const SCENARIO_NAMES: Record<(typeof BACKTEST_SCENARIOS)[number], string> = {
   none: 'Calm market',
@@ -123,6 +124,7 @@ export class Lab {
   private selected = 0;
   private config: Config = { seeds: 25, minutes: 10, scenario: 0, latency: 0 };
   private latency = new LatencyView(() => this.sweepContext());
+  private tuning = new TuningView(() => this.tuneContext(), (strategy, params) => this.applyParams(strategy, params));
   private results = new Map<number, Result>();
   private batch = 0;
   private pending: { strategy: number; count: number }[] = [];
@@ -222,6 +224,7 @@ export class Lab {
       this.requestDraw();
       this.attr.request();
       this.latency.request();
+      this.tuning.request();
     });
 
     const el = h('section.lab', { id: 'lab', 'aria-label': 'Strategy lab', tabindex: '-1', hidden: true },
@@ -274,6 +277,8 @@ export class Lab {
                   h('th', { title: 'Average 5 second markout, ticks' }, 'Markout'), h('th.spark-col', 'Median path'))),
                 this.board)),
             this.boardNote),
+          h('div.lab-section-head', h('h2', 'Tuning'), h('p.hint', 'Search two parameters on half the sessions, then score the winner on the half it never saw. The best cell of any grid is flattered by luck; the question is by how much.')),
+          this.tuning.el,
           h('div.lab-section-head', h('h2', 'Latency'), h('p.hint', 'Orders and cancels take time to reach the exchange. A market maker that is slower than the informed trader keeps quotes it meant to pull, and gets traded against on them.')),
           this.latency.el,
           h('footer.lab-foot', this.status))));
@@ -462,6 +467,25 @@ export class Lab {
     this.refreshNumbers();
     this.requestDraw();
     this.latency.contextChanged();
+    this.tuning.contextChanged();
+  }
+
+  private tuneContext(): TuneContext | null {
+    const info = this.catalog[this.selected];
+    if (!info) return null;
+    return {
+      info, params: [...this.params[info.id]], scenario: this.config.scenario, latency: this.config.latency,
+      minutes: this.config.minutes, seeds: this.config.seeds, firstSeed: FIRST_SEED, warmup: WARMUP, scenarioAt: SCENARIO_AT,
+    };
+  }
+
+  /** A tuning cell was clicked: load its values into that strategy's sliders. */
+  private applyParams(strategy: number, params: number[]): void {
+    const i = this.catalog.findIndex((s) => s.id === strategy);
+    if (i < 0) return;
+    this.params[strategy] = [...params];
+    this.selectStrategy(i);
+    setText(this.status, `Loaded ${this.catalog[i].params.flatMap((p, k) => (p.min === 0 && p.max === 1 && p.step === 1 ? [] : [`${p.label.toLowerCase()} ${params[k]}${p.unit && p.unit !== 'σ' ? ' ' + p.unit : p.unit}`])).join(', ')}. Run backtest to see it on every session.`);
   }
 
   private sweepContext() {
@@ -909,12 +933,14 @@ export class Lab {
     this.refreshAll();
     this.attr.request();
     this.latency.open();
+    this.tuning.open();
   }
 
   close(): void {
     if (!this.opened) return;
     this.opened = false;
     this.latency.close();
+    this.tuning.close();
     this.el.classList.remove('in');
     document.documentElement.classList.remove('lab-open');
     if (location.hash === '#lab') history.replaceState(null, '', location.pathname + location.search);

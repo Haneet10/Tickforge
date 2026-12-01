@@ -1084,6 +1084,47 @@ html.lab-open { overflow: hidden; }
 .attr-table + .attr-note { border-top: 1px solid var(--line); }
 .attr-table:has(tbody:empty) { display: none; }
 
+/* ---------------------------------------------------------- tuning ---- */
+
+.tune { transition: opacity 0.4s var(--ease); }
+.tune.stale .tune-split { opacity: 0.45; }
+.tune-split { transition: opacity 0.4s var(--ease); }
+.tune-bar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px 18px; padding: 16px 0 2px; }
+.tune-field { display: grid; gap: 5px; }
+.tune-axis { min-width: 150px; }
+.tune-bar > .btn { height: 26px; padding: 0 14px; font-size: 11px; margin-left: auto; min-width: 116px; font-variant-numeric: tabular-nums; }
+.tune-seg { height: 22px; justify-self: start; }
+.tune-field .tune-seg { height: 26px; }
+.lab-card-head .warn { color: var(--amber); }
+.tune-seg .seg { font-family: var(--sans); font-size: 11px; padding: 0 9px; }
+.lab-card-head .tune-seg { margin-left: auto; }
+.tune-heat-wrap { position: relative; height: clamp(320px, 44vh, 430px); border: 1px solid var(--line); }
+.tune-scatter-wrap { position: relative; height: calc(clamp(320px, 44vh, 430px) - 62px); border: 1px solid var(--line); }
+.tune-heat, .tune-scatter { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: pointer; }
+.tune-stats .lat-stat:first-child .lat-stat-v { color: var(--text); }
+.tune-stats { border-top: 0; border-bottom: 1px solid var(--line); }
+.tune-stats .lat-stat-v.up { color: var(--up); }
+.tune-stats .lat-stat-v.down { color: var(--down); }
+.lat-stat-v.up { color: var(--up); }
+.lat-stat-v.down { color: var(--down); }
+.tune-note { margin: 10px 0 0; max-width: 92ch; min-height: 3em; line-height: 1.55; }
+.lab-legend .sw.diag { height: 0; border-top: 1px dashed rgba(223, 227, 232, 0.5); }
+.lab-legend .sw.pick { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+
+@media (max-width: 1080px) {
+  .tune-split .lab-card + .lab-card { margin-top: 8px; }
+  .tune-scatter-wrap { height: 300px; }
+}
+@media (max-width: 560px) {
+  .tune-bar { gap: 10px 12px; }
+  .tune-field { flex: 1 1 40%; }
+  .tune-axis { min-width: 0; width: 100%; }
+  .tune-bar > .btn { width: 100%; margin-left: 0; height: 32px; }
+  .tune-heat-wrap { height: 300px; }
+  .tune-scatter-wrap { height: 260px; }
+  .lab-card-head .tune-seg { margin-left: 0; }
+}
+
 /* --------------------------------------------------------- latency ---- */
 
 /* Order route in the ticket. */

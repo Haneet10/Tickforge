@@ -6,10 +6,12 @@
 //   tf_backtest quoting --attribution         where the money came from, fill by fill
 //   tf_backtest quoting --latency 50          orders take 50 ms to reach the exchange
 //   tf_backtest quoting --latency-sweep       what each millisecond of latency costs
+//   tf_backtest quoting --grid gamma,horizon  tune two parameters, then check it out of sample
 //   tf_backtest --list                        strategies, parameters and scenarios
 //
 // Each seed is a different ten-minute session (after five minutes of warm-up).
 // Every strategy sees the same seeds, so the comparison is paired.
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -19,6 +21,7 @@
 #include <vector>
 
 #include "tf/backtest.hpp"
+#include "tf/overfit.hpp"
 
 using namespace tf;
 
@@ -28,7 +31,7 @@ void usage() {
   std::puts(
       "usage: tf_backtest [strategy|all] [--seeds N] [--first-seed S] [--minutes M]\n"
       "                   [--scenario NAME] [--set key=value ...] [--latency MS] [--jitter MS]\n"
-      "                   [--latency-sweep] [--runs] [--attribution] [--list]");
+      "                   [--latency-sweep] [--grid X,Y [--grid-n N]] [--runs] [--attribution] [--list]");
 }
 
 void list() {
@@ -123,6 +126,86 @@ void print_sweep(StrategyId id, const double* params, const BacktestSpec& base, 
   std::puts("  adverse: how far the mid moved against each fill over the next 60 s, summed.\n");
 }
 
+
+/// Tunes two parameters on the first half of the seeds, scores the winner on
+/// the second half, and estimates the probability of backtest overfitting.
+int print_grid(StrategyId id, const double* params, const BacktestSpec& spec, const std::string& axes, int n,
+               int seeds) {
+  const StrategyInfo& info = strategy_info(id);
+  const size_t comma = axes.find(',');
+  auto find = [&](const std::string& key) {
+    for (int k = 0; k < info.param_count; ++k)
+      if (key == info.params[k].key) return k;
+    return -1;
+  };
+  const int px = comma == std::string::npos ? -1 : find(axes.substr(0, comma));
+  const int py = comma == std::string::npos ? -1 : find(axes.substr(comma + 1));
+  if (px < 0 || py < 0 || px == py) {
+    std::fprintf(stderr, "error: --grid wants two different parameters of %s as X,Y, e.g. --grid %s,%s\n", info.key,
+                 info.params[0].key, info.params[1].key);
+    return 2;
+  }
+  for (int k : {px, py})
+    if (info.params[k].min == 0 && info.params[k].max == 1 && info.params[k].step == 1) {
+      std::fprintf(stderr, "error: '%s' is an on/off switch; pick a numeric parameter (try --list)\n", info.params[k].key);
+      return 2;
+    }
+  if (seeds < 4) {
+    std::fprintf(stderr, "error: --grid needs at least 4 seeds to split into fit and test halves\n");
+    return 2;
+  }
+  const ParamInfo& X = info.params[px];
+  const ParamInfo& Y = info.params[py];
+  const std::vector<double> xs = grid_values(X, n), ys = grid_values(Y, n);
+  const GridSweep g = grid_sweep(id, params, spec, px, xs, py, ys, seeds);
+
+  std::vector<int> is_cols, oos_cols;
+  for (int c = 0; c < seeds; ++c) (c < seeds / 2 ? is_cols : oos_cols).push_back(c);
+  const WalkForward w = walk_forward(g.pnl, is_cols, oos_cols);
+  int blocks = std::min(8, seeds - seeds % 2);
+  const OverfitProbability pbo = probability_of_overfitting(g.pnl, blocks);
+  const std::vector<int> all = [&] { std::vector<int> v(static_cast<size_t>(seeds)); for (int c = 0; c < seeds; ++c) v[static_cast<size_t>(c)] = c; return v; }();
+
+  std::printf("  %s · %s (%s) across, %s (%s) down · %zu x %zu settings x %d seeds\n\n", info.name, X.label,
+              X.unit[0] ? X.unit : "-", Y.label, Y.unit[0] ? Y.unit : "-", xs.size(), ys.size(), seeds);
+  std::puts("  Mean P&L per session, $, in sample (first half of the seeds):\n");
+  std::printf("  %10s", "");
+  for (double x : xs) std::printf(" %8g", x);
+  std::puts("");
+  for (size_t iy = 0; iy < ys.size(); ++iy) {
+    std::printf("  %10g", ys[iy]);
+    for (size_t ix = 0; ix < xs.size(); ++ix) {
+      const int row = static_cast<int>(iy * xs.size() + ix);
+      std::printf(" %7.0f%c", w.is_means[static_cast<size_t>(row)], row == w.chosen ? '*' : ' ');
+    }
+    std::puts("");
+  }
+  const auto at = [&](int row) {
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "%s=%g, %s=%g", X.key, xs[static_cast<size_t>(row) % xs.size()], Y.key,
+                  ys[static_cast<size_t>(row) / xs.size()]);
+    return std::string(buf);
+  };
+  std::printf("\n  Walk-forward (fit on seeds %llu-%llu, test on %llu-%llu):\n",
+              static_cast<unsigned long long>(spec.seed), static_cast<unsigned long long>(spec.seed + is_cols.size() - 1),
+              static_cast<unsigned long long>(spec.seed + is_cols.size()),
+              static_cast<unsigned long long>(spec.seed + seeds - 1));
+  std::printf("    best in sample      %-28s %s a session\n", at(w.chosen).c_str(), money(w.is_mean).c_str());
+  std::printf("    same, out of sample %-28s %s a session (ranks %.0f%% of the grid)\n", "", money(w.oos_mean).c_str(),
+              w.oos_rank * (g.pnl.rows + 1) / g.pnl.rows * 100);
+  std::printf("    best out of sample  %-28s %s (only knowable in hindsight)\n", at(w.oos_best).c_str(),
+              money(w.oos_best_mean).c_str());
+  std::printf("    grid median, out of sample %21s %s\n", "", money(w.oos_median).c_str());
+  std::printf("    slope of out-of-sample on in-sample means: %.2f (1 = differences are real, 0 = noise)\n", w.slope);
+  if (pbo.splits)
+    std::printf("\n  Probability of backtest overfitting (CSCV, %d blocks, %d splits): %.0f%%\n", pbo.blocks, pbo.splits,
+                pbo.pbo * 100);
+  std::printf("  All seeds, chosen setting: %s a session.\n\n", money(g.pnl.mean(w.chosen, all)).c_str());
+  std::puts("  PBO is the share of half/half seed splits in which the in-sample winner lands in the bottom half");
+  std::puts("  out of sample (Bailey, Borwein, Lopez de Prado & Zhu, 2017). Above 50%, the tuning found noise.\n");
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -133,6 +216,8 @@ int main(int argc, char** argv) {
   bool show_runs = false;
   bool show_attr = false;
   bool sweep = false;
+  std::string grid;
+  int grid_n = 5;
   double latency_ms = 0, jitter_ms = 0;
   ScenarioKind scenario = ScenarioKind::None;
   std::vector<std::pair<std::string, double>> sets;
@@ -155,6 +240,8 @@ int main(int argc, char** argv) {
     else if (a == "--runs") show_runs = true;
     else if (a == "--attribution") show_attr = true;
     else if (a == "--latency-sweep") sweep = true;
+    else if (a == "--grid") grid = next("--grid");
+    else if (a == "--grid-n") grid_n = std::clamp(std::atoi(next("--grid-n")), 2, 12);
     else if (a == "--latency" || a == "--jitter") {
       const char* v = next(a.c_str());
       char* end = nullptr;
@@ -196,6 +283,30 @@ int main(int argc, char** argv) {
               static_cast<unsigned long long>(first_seed + seeds - 1), scenario_key(scenario));
   if (!sweep && (latency_ms > 0 || jitter_ms > 0)) std::printf(" · latency %g ms + %g ms jitter", latency_ms, jitter_ms);
   std::puts("\n");
+
+  if (!grid.empty()) {
+    if (strategies.size() != 1) {
+      std::fprintf(stderr, "error: --grid tunes one strategy; name it, e.g. tf_backtest quoting --grid gamma,horizon\n");
+      return 2;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    const StrategyId id = strategies.front();
+    const StrategyInfo& info = strategy_info(id);
+    double params[kMaxStrategyParams];
+    for (int k = 0; k < kMaxStrategyParams; ++k) params[k] = info.params[k].def;
+    for (const auto& [key, value] : sets)
+      for (int k = 0; k < info.param_count; ++k)
+        if (key == info.params[k].key) params[k] = value;
+    BacktestSpec spec;
+    spec.seed = first_seed;
+    spec.duration = minutes * 60;
+    spec.scenario = scenario;
+    spec.latency = latency_ms / 1000.0;
+    spec.jitter = jitter_ms / 1000.0;
+    const int rc = print_grid(id, params, spec, grid, grid_n, seeds);
+    if (rc == 0) std::printf("Done in %.2f s.\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return rc;
+  }
 
   if (sweep) {
     const auto t0 = std::chrono::steady_clock::now();
