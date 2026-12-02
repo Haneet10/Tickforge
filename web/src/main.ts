@@ -7,11 +7,11 @@ import { Chart } from './ui/chart';
 import { Depth } from './ui/depth';
 import { Dock } from './ui/dock';
 import { Ladder } from './ui/ladder';
-import { Challenge, mountToasts, openAbout, Tour } from './ui/overlays';
+import { Challenge, mountToasts, openAbout, terminalSteps, Tour } from './ui/overlays';
 import { Tape } from './ui/tape';
 import { TrendTone } from './ui/motion';
 import { Ticket } from './ui/ticket';
-import { Lab } from './lab/lab';
+import type { Lab } from './lab/lab';
 import { ReplayBar } from './replay/bar';
 import { decode, LogError, type SessionLog } from './replay/log';
 import { Player } from './replay/player';
@@ -41,7 +41,13 @@ async function main(): Promise<void> {
   const depth = new Depth(app, $<HTMLCanvasElement>('depth'), $('depth-legend'));
   const tape = new Tape(app);
   const dock = new Dock(app);
-  const tour = new Tour(app);
+  const topbar = document.querySelector<HTMLElement>('.topbar')!;
+  const tour = new Tour(terminalSteps(app), {
+    key: 'tickforge.toured',
+    finish: 'Start trading',
+    // On phones the top bar is sticky, so targets must scroll in below it.
+    stickyTop: () => (getComputedStyle(topbar).position === 'sticky' ? topbar.offsetHeight : 0),
+  });
   const challenge = new Challenge(app, {
     armLadder: (on) => ladder.setArmed(on),
     showAccount: () => dock.show('account'),
@@ -159,25 +165,35 @@ async function main(): Promise<void> {
   // Strategy lab: a full-screen view over the terminal, also reachable at #lab.
   const appEl = $('app');
   const labBtn = $('btn-lab');
-  const lab = new Lab(() => {
-    appEl.inert = false;
-    labBtn.focus({ preventScroll: true });
-  }, (log) => {
-    lab.close();
-    enterReplay(log);
-  });
+  // The lab is its own chunk: the terminal boots without it, and it loads
+  // the first time someone opens it (or idles in after start-up).
+  let lab: Lab | null = null;
+  let labLoading: Promise<Lab> | null = null;
+  const loadLab = (): Promise<Lab> =>
+    (labLoading ??= import('./lab/lab').then(({ Lab }) => {
+      lab = new Lab(() => {
+        appEl.inert = false;
+        labBtn.focus({ preventScroll: true });
+      }, (log) => {
+        lab!.close();
+        enterReplay(log);
+      });
+      return lab;
+    }));
   const openLab = () => {
     if (app.challengeActive) return app.toast('The lab is closed during the challenge', 'warn');
+    if (tour.isActive) tour.stop();
     appEl.inert = true;
-    lab.open();
+    void loadLab().then((l) => l.open());
   };
   labBtn.addEventListener('click', openLab);
   window.addEventListener('hashchange', () => {
     if (location.hash === '#lab') openLab();
     else if (location.hash.startsWith('#replay=')) void openFromHash();
-    else lab.close();
+    else lab?.close();
   });
-  if (location.hash === '#lab') openLab();
+  const labLink = location.hash === '#lab';
+  if (labLink) openLab();
   $('btn-replay').addEventListener('click', () => {
     if (player) return app.toast('Exit this replay first, then share your own session.', 'info');
     if (app.challengeActive) return app.toast('You can replay the challenge when it is over', 'warn');
@@ -191,7 +207,7 @@ async function main(): Promise<void> {
     if (e.key === 'Escape') closeMenu();
     const t = e.target as HTMLElement;
     if (t.closest('input, select, textarea, [role="dialog"]') || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (document.querySelector('.scrim, .tour-card') || lab.isOpen) return;
+    if (document.querySelector('.scrim, .tour-card') || lab?.isOpen) return;
     if (e.key === 'Escape' && player && menu.hidden) { exitReplay(); return; }
     if (e.key === ' ') { e.preventDefault(); pauseBtn.click(); }
     else if (e.key === 'f' || e.key === 'F') app.flatten();
@@ -276,11 +292,12 @@ async function main(): Promise<void> {
   boot.classList.add('done');
   setTimeout(() => boot.remove(), 400);
 
-  let toured = false;
-  try { toured = localStorage.getItem('tickforge.toured') === '1'; } catch { /* private mode */ }
   const replayLink = location.hash.startsWith('#replay=');
   if (replayLink) void openFromHash();
-  if (!toured && !replayLink && !params.has('notour') && !lab.isOpen && window.innerWidth > 900) setTimeout(() => tour.start(), 900);
+  if (!tour.seen && !replayLink && !labLink && !params.has('notour')) setTimeout(() => { if (!lab?.isOpen) tour.start(); }, 900);
+  // Fetch the lab once the terminal is idle, so opening it later is instant.
+  const idle = (window as any).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 2500));
+  idle(() => void loadLab(), { timeout: 4000 });
 }
 
 main();

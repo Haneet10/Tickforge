@@ -240,11 +240,32 @@ Every strategy has knobs, and a grid search over them on a fixed set of sessions
 
 **What it shows.** On 24 seeds of five calm minutes, 7 × 7 grids give three different stories: the Avellaneda-Stoikov maker's map has real structure (low risk aversion and short horizons win, the test mean matches the fitted one, slope about 0.6); mean reversion over window × entry looks profitable in one corner when fitted, but its best cell made +$37 fitted and −$8 unseen; the trend follower's best cell on fast × slow makes +$85 fitted and −$29 unseen in `tf_backtest` on 16 seeds. The lab runs the grid on a pool of up to four Web Workers, each with its own engine instance, and deals cells round-robin so the map fills in reading order.
 
-## 11. What this is not
+## 11. Performance, motion and the first minute
+
+**Budgets.** `npm run perf` (`web/scripts/perf-check.mjs`) opens the built site in headless Chromium and measures what a visitor feels. Measured on the production build served locally, in the build container (no GPU):
+
+| Measure | Budget | Measured |
+|---|---|---|
+| Navigation to a running market | under 2.5 s | about 0.2 s |
+| Bytes before the market runs (compressed) | under 450 KB | 276 KB, of which JavaScript 44 KB, WebAssembly 113 KB, fonts 105 KB |
+| Frame interval at 1× and at 64× | 95th percentile under 20 / 25 ms | 16.7 / 16.7 ms (steady 60 fps), no long tasks |
+| Busiest single element | under 8 updates a second | 4.6 (the price-change readout) |
+| JavaScript heap over 10 s | steady | 9.5 MB to 9.5 MB |
+| Opening the lab, first batch of 25 sessions | under 8 s | 0.1 s to open, about 1.9 s to the first results |
+
+**Calm motion, measured.** Every live number on the page is written through a guard that skips unchanged values, and fast feeds are batched: the tape and most readouts at 5 Hz, the depth chart's totals at 4 Hz (they changed on almost every frame, about 23 times a second, until this was measured). The check counts updates per element per frame, so a value that changes on every frame shows up as the busiest element long before anyone gets a headache. Canvases ease towards their targets instead of snapping, and `prefers-reduced-motion` turns tweens and the tour's transitions off.
+
+**Loading less.** The Strategy lab (its views, the tuning maths and the latency panel) is a separate chunk loaded with a dynamic `import()`. The terminal starts without it, then fetches it when the browser is idle, so opening the lab later is still instant. That cut the start-up script from 179 KB to 121 KB (64 KB to 45 KB compressed). The backtests themselves run in Web Workers with their own engine instance, so the terminal keeps its 60 fps while a few thousand sessions run.
+
+**First minute.** A first visit starts a nine-step tour of the terminal; the first visit to the lab starts a ten-step tour of the lab once its first results are on screen. Both are one component (`Tour` in `web/src/ui/overlays.ts`): a ring around the target, a card beside it on desktop and a sheet along the bottom on phones, progress along the top, arrow keys and Escape, and it remembers that it has been seen. On phones the target scrolls in below the sticky top bar, so the ring never sits under the card.
+
+**Phones.** At 375 px the terminal stacks into chart, ticket, tape, book, depth and account; the lab's header stops being sticky (it wraps to five rows there) and the counterparty table drops its in-cell bars so all five columns fit.
+
+## 12. What this is not
 
 Tickforge is a simulation. The agents are simple models, not calibrated to any real stock, and the results are not evidence that any strategy would make money in a real market. Its purpose is to show the mechanics of a limit order market accurately and to make them visible.
 
-## 12. References
+## 13. References
 
 - Avellaneda, M. and Stoikov, S. (2008). High-frequency trading in a limit order book. *Quantitative Finance* 8(3).
 - Kyle, A. S. (1985). Continuous auctions and insider trading. *Econometrica* 53(6).

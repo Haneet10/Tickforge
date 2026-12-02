@@ -8,6 +8,7 @@ import { BACKTEST_SCENARIOS, type BacktestRun, type BacktestSpec, type StrategyI
 import type { SessionLog } from '../replay/log';
 import { sumAttribution } from '../attribution';
 import { AttributionView } from '../ui/attribution-view';
+import { LAB_STEPS, Tour } from '../ui/overlays';
 import type { LabReply, LabRequest } from './worker';
 import { LatencyView } from './latency';
 import { TuningView, type TuneContext } from './tuning';
@@ -158,6 +159,15 @@ export class Lab {
   private boardNote = h('p.hint.lab-board-note');
   private statEls = new Map<string, { v: HTMLElement; s: HTMLElement }>();
   private sparks: HTMLCanvasElement[] = [];
+  private tour = new Tour(LAB_STEPS, {
+    key: 'tickforge.labToured',
+    finish: 'Done',
+    stickyTop: () => {
+      const top = this.el.querySelector<HTMLElement>('.lab-top');
+      return top && getComputedStyle(top).position === 'sticky' ? top.offsetHeight : 0;
+    },
+  });
+  private tourTimer = 0;
 
   constructor(onClose: () => void, onWatch: (log: SessionLog) => void) {
     this.onClose = onClose;
@@ -195,6 +205,9 @@ export class Lab {
     const back = h('button.btn.ghost.lab-back', { type: 'button', 'aria-label': 'Back to the terminal' },
       h('span', { 'aria-hidden': 'true' }, '←'), ' Terminal');
     back.addEventListener('click', () => this.close());
+    const tourBtn = h('button.icon-btn.lab-tour', { type: 'button', 'aria-label': 'Take the lab tour', title: 'Take the lab tour' });
+    tourBtn.innerHTML = QUESTION_ICON;
+    tourBtn.addEventListener('click', () => this.tour.start());
 
     const statDefs: [string, string, string][] = [
       ['mean', 'Mean P&L', 'Average profit per session after fees, flat at the end.'],
@@ -231,6 +244,7 @@ export class Lab {
       h('header.lab-top',
         back,
         h('div.lab-title', h('span.lab-kicker', 'TICKFORGE'), h('h1', 'Strategy lab')),
+        tourBtn,
         h('div.lab-controls',
           h('div.lab-field', h('span.label', 'Market'), scenario),
           segs('Sessions', SEED_OPTIONS, String, () => this.config.seeds, (v) => (this.config.seeds = v)),
@@ -266,7 +280,7 @@ export class Lab {
             h('section.lab-card',
               h('div.lab-card-head', h('h2', 'Who you traded with'), h('span.lab-legend', 'per session, average')),
               this.attr.counterpartyEl)),
-          h('section.lab-card',
+          h('section.lab-card.lab-board-card',
             h('div.lab-card-head', h('h2', 'Leaderboard'), h('span.lab-legend', 'same seeds for every strategy')),
             h('div.lab-board-wrap',
               h('table.tbl.lab-board',
@@ -283,7 +297,7 @@ export class Lab {
           this.latency.el,
           h('footer.lab-foot', this.status))));
     el.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !(e.target as HTMLElement).closest('select')) this.close();
+      if (e.key === 'Escape' && !this.tour.isActive && !(e.target as HTMLElement).closest('select')) this.close();
     });
     return el;
   }
@@ -934,11 +948,16 @@ export class Lab {
     this.attr.request();
     this.latency.open();
     this.tuning.open();
+    // First visit: a short tour once the first results are on screen.
+    if (!this.tour.seen && !new URLSearchParams(location.search).has('notour'))
+      this.tourTimer = window.setTimeout(() => { if (this.opened) this.tour.start(); }, 1400);
   }
 
   close(): void {
     if (!this.opened) return;
     this.opened = false;
+    clearTimeout(this.tourTimer);
+    this.tour.stop();
     this.latency.close();
     this.tuning.close();
     this.el.classList.remove('in');
@@ -988,6 +1007,8 @@ export class Lab {
     });
   }
 }
+
+const QUESTION_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6.2 6.3c0-1 .8-1.7 1.8-1.7s1.8.7 1.8 1.6c0 1.4-1.8 1.4-1.8 2.9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="11.3" r=".8"/></svg>';
 
 function strokePath(ctx: CanvasRenderingContext2D, eq: Float64Array, stride: number, x: (s: number) => number, y: (v: number) => number): void {
   ctx.beginPath();

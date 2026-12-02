@@ -8,6 +8,8 @@
 
 Nothing on the screen is a recording or a random walk. Every candle is built from trades that the engine matched between simulated traders, and the price moves because of what they (and you) do.
 
+**New here?** The terminal opens with a nine-step tour, and the lab has its own the first time you open it. Both come back from the **?** button. Everything works on a phone.
+
 ## What you can do with it
 
 | | |
@@ -27,7 +29,7 @@ Nothing on the screen is a recording or a random walk. Every candle is built fro
 
 ## Strategy lab
 
-**[Open the lab](https://haneet10.github.io/Tickforge/#lab)**
+**[Open the lab](https://haneet10.github.io/Tickforge/#lab)** (a ten-step tour walks through it on the first visit)
 
 ![The Strategy lab: a trend follower through 25 flash crashes](docs/img/lab.png)
 
@@ -121,7 +123,8 @@ The matching engine is about 2,400 lines of C++17 with no dependencies.
 | Latency, native | 26 ns mean, 56 ns median, 148 ns at the 99th percentile |
 | Throughput, in the browser | 5 to 9 million simulated messages per second (shown live in the status bar) |
 | WebAssembly module | 96 KB, no generated JavaScript glue |
-| Tests | 67 engine tests (4 million checks) under AddressSanitizer and UndefinedBehaviorSanitizer, plus 23 browser-side unit tests |
+| Tests | 75 engine tests (4 million checks) under AddressSanitizer and UndefinedBehaviorSanitizer, plus 41 browser-side unit tests |
+| The page | Market running about 0.2 s after navigation, 276 KB transferred, steady 60 fps at 1× and 64×, no element updating more than 5 times a second |
 
 How it gets there:
 
@@ -169,6 +172,26 @@ There is no video and no snapshot. A session is its seed and a list of actions, 
 
 ![The market-making bot and its risk study](docs/img/bot.png)
 
+## On a phone
+
+![The terminal tour, the lab and the lab tour at 375 px](docs/img/phone.png)
+
+The terminal stacks into chart, ticket, tape, book and account; the tours become a sheet along the bottom edge that scrolls each panel into view above it. The lab runs the same backtests on the phone's own cores.
+
+## Performance
+
+The page is held to budgets a visitor would notice, and `npm run perf` checks them in headless Chromium against the built site:
+
+| Measure | Budget | Measured |
+|---|---|---|
+| Navigation to a running market | under 2.5 s | about 0.2 s |
+| Transferred before the market runs | under 450 KB | 276 KB (JavaScript 44 KB, WebAssembly 113 KB, fonts 105 KB) |
+| Frame interval, 95th percentile, at 1× and 64× | under 20 / 25 ms | 16.7 / 16.7 ms, no long tasks |
+| Updates a second to the busiest element | under 8 | 4.6 |
+| Lab: open, then first 25 sessions | under 8 s | 0.1 s, then about 1.9 s |
+
+Live numbers refresh four or five times a second rather than every frame, canvases ease rather than snap, and reduced-motion settings are honoured. The lab is a separate chunk fetched while the terminal idles, which took a third off the start-up script. Method and details: [docs/DESIGN.md](docs/DESIGN.md#11-performance-motion-and-the-first-minute).
+
 ## Build it yourself
 
 Engine, tests and benchmark (needs CMake and a C++17 compiler):
@@ -191,6 +214,12 @@ pip install ziglang==0.17.1        # the C++ to WebAssembly compiler
 cd web && npm ci && npm test && npm run dev
 ```
 
+Performance budgets (needs Playwright with Chromium):
+
+```bash
+cd web && npm run build && (npm run preview &) && npm run perf
+```
+
 ## Layout
 
 ```
@@ -203,6 +232,7 @@ engine/tools        headless simulator and backtester for the command line
 web/src             the terminal: TypeScript and canvas, no framework
 web/src/lab         the Strategy lab, its Web Workers and the tuning maths
 web/src/replay      session recording, the replay player and scrubber, share links
+web/scripts         the performance and calm-motion check
 docs/DESIGN.md      design notes
 docs/roadmap.md     what is being built next
 ```

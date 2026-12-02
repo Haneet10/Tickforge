@@ -95,44 +95,85 @@ export function openAbout(app: App): void {
 
 // ----------------------------------------------------------------- tour ----
 
-interface Step {
+/** One stop on a tour: the element to ring and what to say about it. */
+export interface TourStep {
+  /** A CSS selector, resolved when the step is shown. */
   target: string;
   title: string;
   text: string;
-  before?: (app: App) => void;
+  before?: () => void;
 }
 
-const STEPS: Step[] = [
-  { target: 'panel-chart', title: 'A market that is actually running', text: 'Each candle is built from real trades between simulated traders, matched by a C++ engine running in this tab. Scroll to zoom, drag to look back, and pick a candle interval at the top left.' },
-  { target: 'panel-book', title: 'The order book', text: 'Everyone waiting to trade. Each row is one price and stays put while the market moves through it. Green bids want to buy, red offers want to sell, and the grey rows between them are the spread. Click any price to load it into the ticket.' },
-  { target: 'panel-ticket', title: 'Trade against them', text: 'A market order trades now and pays the spread. A limit order names its price and waits in the queue. Before you send anything, the ticket shows what it will cost. Try a 5,000 share market order and watch it eat through the book.' },
-  { target: 'panel-depth', title: 'Depth is what a big order costs', text: 'The curve shows how many shares sit between here and each price. Hover it to see how far a given size would push the price. Thin book, big impact.' },
-  { target: 'btn-xray', title: 'X-ray', text: 'Things no real trader can see: the amber line on the chart is what the stock is truly worth, and the tape shows which kind of trader was behind each trade. Switch it off to trade blind like everyone else.', before: (app) => app.setXray(true) },
-  { target: 'btn-scenarios', title: 'Break the market', text: 'Trigger a flash crash, a news shock or a liquidity drought and watch every type of trader react. The crash is modelled on May 6, 2010.' },
-  { target: 'panel-dock', title: 'Your account, and a bot', text: 'Your P&L is split into where it came from: spread earned, inventory moves and fees. The market-making bot tab runs the Avellaneda-Stoikov model on your account, and "Who is trading" shows who is winning.' },
-  { target: 'btn-challenge', title: 'Then try the challenge', text: 'Three minutes as the market maker. Quote both sides, earn the spread, and do not get caught holding inventory when the news hits. You are scored against a bot on the exact same market.' },
+export interface TourOptions {
+  /** localStorage key set when the tour is finished or skipped. */
+  key: string;
+  /** Label of the last step's button. */
+  finish: string;
+  /** Height of any sticky header the target must clear when scrolled to. */
+  stickyTop?: () => number;
+}
+
+/** Steps for the terminal. */
+export const terminalSteps = (app: App): TourStep[] => [
+  { target: '#panel-chart', title: 'A market that is actually running', text: 'Each candle is built from real trades between simulated traders, matched by a C++ engine running in this tab. Scroll to zoom, drag to look back, and pick a candle interval at the top left.' },
+  { target: '#panel-book', title: 'The order book', text: 'Everyone waiting to trade. Each row is one price and stays put while the market moves through it. Green bids want to buy, red offers want to sell, and the grey rows between them are the spread. Click any price to load it into the ticket.' },
+  { target: '#panel-ticket', title: 'Trade against them', text: 'A market order trades now and pays the spread. A limit order names its price and waits in the queue. Before you send anything, the ticket shows what it will cost. Try a 5,000 share market order and watch it eat through the book.' },
+  { target: '#panel-depth', title: 'Depth is what a big order costs', text: 'The curve shows how many shares sit between here and each price. Hover it to see how far a given size would push the price. Thin book, big impact.' },
+  { target: '#btn-xray', title: 'X-ray', text: 'Things no real trader can see: the amber line on the chart is what the stock is truly worth, and the tape shows which kind of trader was behind each trade. Switch it off to trade blind like everyone else.', before: () => app.setXray(true) },
+  { target: '#btn-scenarios', title: 'Break the market', text: 'Trigger a flash crash, a news shock or a liquidity drought and watch every type of trader react. The crash is modelled on May 6, 2010.' },
+  { target: '#panel-dock', title: 'Your account, and a bot', text: 'Your P&L is split into where it came from: spread earned, inventory moves and fees. The market-making bot tab runs the Avellaneda-Stoikov model on your account, and "Who is trading" shows who is winning.' },
+  { target: '#btn-lab', title: 'Backtest a strategy', text: 'The Strategy lab runs four strategies through dozens of fresh markets on a background thread and shows every outcome, not one lucky run. It has its own short tour.' },
+  { target: '#btn-challenge', title: 'Then try the challenge', text: 'Three minutes as the market maker. Quote both sides, earn the spread, and do not get caught holding inventory when the news hits. You are scored against a bot on the exact same market.' },
+];
+
+/** Steps for the Strategy lab. */
+export const LAB_STEPS: TourStep[] = [
+  { target: '#lab .lab-strats', title: 'Four strategies', text: 'A market maker, a trend follower, mean reversion and a book-imbalance trader, each trading your account inside the C++ engine. The number beside each is its mean P&L from the last run.' },
+  { target: '#lab .lab-params', title: 'Its parameters', text: 'Every slider is a real parameter of the strategy. Change one and the lab reruns the same sessions, so any difference is the parameter, not luck.' },
+  { target: '#lab .lab-controls', title: 'The market and the sample', text: 'Pick a scenario (calm, flash crash, news, whale, drought, storm), how many sessions and how long, and the latency of your orders. Compare all runs every strategy on the same seeds.' },
+  { target: '#lab .lab-stats', title: 'Is the edge real?', text: 'Mean P&L means little on its own. The t-statistic divides it by its standard error: above about 2, the edge is unlikely to be luck. Hover any figure for its definition.' },
+  { target: '#lab .lab-fan-card', title: 'Every session, not one', text: 'One faint line per session, the median in amber and the 10 to 90% band behind it. Click any line, or Watch median session, to open that market in the terminal and watch the strategy trade it order by order.' },
+  { target: '#lab .lab-split', title: 'Where the money came from', text: 'Left, where each session finished. Right, a waterfall that adds up to the cent: spread captured, minus what informed traders took back in the next minute, plus later inventory moves and fees.' },
+  { target: '#lab .lab-split-even', title: 'Who picked you off', text: 'The signature plot follows every fill for a minute. Switch to Counterparty: fills against retail stay profitable, fills against the informed trader sink. That gap is adverse selection.' },
+  { target: '#lab .lab-board-card', title: 'Leaderboard', text: 'Every strategy on the same seeds, so the ranking compares strategies rather than draws. Sharpe looks huge because the strategies trade every second; the t-statistic is the fairer column.' },
+  { target: '#lab .tune', title: 'Tune without fooling yourself', text: 'Search two parameters on a heat map using half the sessions, then score the winner on the half it never saw. The scatter and the overfitting odds say how much of the best cell was luck.' },
+  { target: '#lab .lat', title: 'What a millisecond costs', text: 'Sweep the strategy across eight latencies and watch a market maker lose its edge to faster traders. Time the engine shows this C++ running in your browser next to native code.' },
 ];
 
 export class Tour {
   private i = 0;
   private ring = h('div.tour-ring');
-  private card = h('div.tour-card', { role: 'dialog', 'aria-label': 'Tour' });
+  private card = h('div.tour-card', { role: 'dialog', 'aria-label': 'Tour', 'aria-live': 'polite' });
   private active = false;
-  private onResize = () => this.place();
+  private frame = 0;
+  private onMove = () => {
+    cancelAnimationFrame(this.frame);
+    this.frame = requestAnimationFrame(() => this.place());
+  };
   private onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') this.stop();
-    if (e.key === 'ArrowRight' || e.key === 'Enter') this.go(1);
-    if (e.key === 'ArrowLeft') this.go(-1);
+    if (e.key === 'Escape') { e.stopPropagation(); this.stop(); }
+    else if (e.key === 'ArrowRight') this.go(1);
+    else if (e.key === 'ArrowLeft') this.go(-1);
   };
 
-  constructor(private app: App) {}
+  constructor(private steps: TourStep[], private opts: TourOptions) {}
+
+  get isActive(): boolean {
+    return this.active;
+  }
+
+  /** True once this tour has been finished or skipped in this browser. */
+  get seen(): boolean {
+    try { return localStorage.getItem(this.opts.key) === '1'; } catch { return false; }
+  }
 
   start(): void {
     if (this.active) return;
     this.active = true;
     this.i = 0;
     document.body.append(this.ring, this.card);
-    window.addEventListener('resize', this.onResize);
+    window.addEventListener('resize', this.onMove);
+    document.addEventListener('scroll', this.onMove, true);
     document.addEventListener('keydown', this.onKey, true);
     this.render();
   }
@@ -140,55 +181,93 @@ export class Tour {
   stop(): void {
     if (!this.active) return;
     this.active = false;
+    cancelAnimationFrame(this.frame);
     this.ring.remove();
     this.card.remove();
-    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('resize', this.onMove);
+    document.removeEventListener('scroll', this.onMove, true);
     document.removeEventListener('keydown', this.onKey, true);
-    try { localStorage.setItem('tickforge.toured', '1'); } catch { /* private mode */ }
+    try { localStorage.setItem(this.opts.key, '1'); } catch { /* private mode */ }
   }
 
   private go(d: number): void {
     const next = this.i + d;
-    if (next >= STEPS.length) return this.stop();
+    if (next >= this.steps.length) return this.stop();
     if (next < 0) return;
     this.i = next;
     this.render();
   }
 
+  private target(): HTMLElement | null {
+    return document.querySelector<HTMLElement>(this.steps[this.i].target);
+  }
+
   private render(): void {
-    const step = STEPS[this.i];
-    step.before?.(this.app);
-    const lastStep = this.i === STEPS.length - 1;
+    const step = this.steps[this.i];
+    step.before?.();
+    const lastStep = this.i === this.steps.length - 1;
+    const bar = h('div.tour-bar', ...this.steps.map((_, k) => h(k <= this.i ? 'i.on' : 'i')));
     this.card.replaceChildren(
+      bar,
       h('h4', step.title),
       h('p', step.text),
       h('div.foot',
-        h('span.steps', `${this.i + 1} / ${STEPS.length}`),
+        h('span.steps', `${this.i + 1} / ${this.steps.length}`),
         h('div',
           h('button.btn.tiny', { type: 'button', onclick: () => this.stop() }, 'Skip'),
           this.i > 0 ? h('button.btn.tiny', { type: 'button', onclick: () => this.go(-1) }, 'Back') : null,
-          h('button.btn.tiny.solid', { type: 'button', onclick: () => this.go(1) }, lastStep ? 'Start trading' : 'Next'))));
-    $(step.target).scrollIntoView({ block: 'nearest' });
+          h('button.btn.tiny.solid', { type: 'button', onclick: () => this.go(1) }, lastStep ? this.opts.finish : 'Next'))));
+    const el = this.target();
+    if (el) {
+      // Clear any sticky header, and on a phone bring the target's top into
+      // view (the card sits at the bottom of the screen there).
+      el.style.scrollMarginTop = `${(this.opts.stickyTop?.() ?? 0) + 12}px`;
+      const sticky = insideSticky(el);
+      const fits = el.offsetHeight < window.innerHeight * 0.6;
+      el.scrollIntoView({ block: sticky ? 'nearest' : narrow() ? 'start' : fits ? 'center' : 'nearest', behavior: 'auto' });
+    }
     this.place();
-    (this.card.querySelector('.solid') as HTMLElement).focus();
+    (this.card.querySelector('.solid') as HTMLElement).focus({ preventScroll: true });
   }
 
   private place(): void {
-    const r = $(STEPS[this.i].target).getBoundingClientRect();
-    const pad = 4;
-    Object.assign(this.ring.style, { left: `${r.left - pad}px`, top: `${r.top - pad}px`, width: `${r.width + pad * 2}px`, height: `${r.height + pad * 2}px` });
-    const cw = this.card.offsetWidth, ch = this.card.offsetHeight;
+    const el = this.target();
+    if (!el) return;
+    const r = el.getBoundingClientRect();
     const vw = window.innerWidth, vh = window.innerHeight;
+    const pad = 4;
+    // Clamp the ring to the viewport so a tall panel still reads as a frame.
+    const top = Math.max(2, r.top - pad), bottom = Math.min(vh - 2, r.bottom + pad);
+    const left = Math.max(2, r.left - pad), right = Math.min(vw - 2, r.right + pad);
+    Object.assign(this.ring.style, { left: `${left}px`, top: `${top}px`, width: `${Math.max(0, right - left)}px`, height: `${Math.max(0, bottom - top)}px` });
+    if (narrow()) {
+      // Phones: a sheet along the bottom edge, never on top of the target's
+      // first lines.
+      this.card.classList.add('sheet');
+      this.card.style.left = '';
+      this.card.style.top = '';
+      return;
+    }
+    this.card.classList.remove('sheet');
+    const cw = this.card.offsetWidth, ch = this.card.offsetHeight;
     // Prefer beside the target, then below, then above, then on top of it.
     let x: number, y: number;
     if (r.left - cw - 16 >= 8) { x = r.left - cw - 16; y = r.top; }
     else if (r.right + cw + 16 <= vw - 8) { x = r.right + 16; y = r.top; }
     else if (r.bottom + ch + 16 <= vh - 8) { x = r.left; y = r.bottom + 16; }
     else if (r.top - ch - 16 >= 8) { x = r.left; y = r.top - ch - 16; }
-    else { x = r.left + 16; y = r.top + 16; }
+    else { x = r.right - cw - 16; y = Math.min(r.bottom, vh) - ch - 16; }
     this.card.style.left = `${Math.max(8, Math.min(x, vw - cw - 8))}px`;
     this.card.style.top = `${Math.max(8, Math.min(y, vh - ch - 8))}px`;
   }
+}
+
+const narrow = () => window.innerWidth < 640;
+
+function insideSticky(el: HTMLElement): boolean {
+  for (let n: HTMLElement | null = el; n; n = n.parentElement)
+    if (getComputedStyle(n).position === 'sticky') return true;
+  return false;
 }
 
 // ------------------------------------------------------------ challenge ----

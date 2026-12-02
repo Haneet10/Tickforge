@@ -693,6 +693,14 @@ input[type='range']:focus-visible { outline: 1px solid var(--amber); outline-off
 .tour-card .foot { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
 .tour-card .steps { color: var(--faint); font-size: 11px; }
 .tour-card .foot div { display: flex; gap: 6px; }
+.tour-bar { display: flex; gap: 3px; }
+.tour-bar i { flex: 1 1 0; height: 2px; background: var(--raise-2); transition: background 0.32s var(--ease); }
+.tour-bar i.on { background: var(--amber); }
+.tour-card.sheet { left: 8px; right: 8px; top: auto; bottom: calc(8px + env(safe-area-inset-bottom)); width: auto; transition: none; box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.6); }
+.tour-card.sheet .btn.tiny { min-height: 32px; padding: 0 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .tour-ring, .tour-card, .tour-bar i { transition: none; }
+}
 
 /* -------------------------------------------------------- statusbar ---- */
 
@@ -735,7 +743,7 @@ input[type='range']:focus-visible { outline: 1px solid var(--amber); outline-off
   .symbol { border-left: 0; padding-left: 0; }
   .stats { order: 5; flex: none; width: 100%; gap: 0 16px; }
   .controls { margin-left: auto; gap: 8px; }
-  .clock, #btn-tour, .brand span { display: none; }
+  .clock, #link-github, .brand span { display: none; }
   .grid { display: flex; flex-direction: column; }
   .col { border-left: 0; border-top: 1px solid var(--line); }
   .col-main { display: contents; }
@@ -879,6 +887,7 @@ html.lab-open { overflow: hidden; }
 .lab-title { display: grid; gap: 1px; padding-left: 18px; border-left: 1px solid var(--line); }
 .lab-kicker { font-size: 9.5px; letter-spacing: 0.3em; color: var(--faint); font-weight: 600; }
 .lab-title h1 { margin: 0; font-family: var(--sans); font-weight: 600; font-size: 19px; letter-spacing: 0.02em; line-height: 1.1; }
+.lab-tour { flex: none; margin-left: -10px; color: var(--faint); }
 .lab-controls { margin-left: auto; display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; justify-content: flex-end; }
 .lab-field { display: grid; gap: 4px; }
 .lab-select {
@@ -1017,7 +1026,9 @@ html.lab-open { overflow: hidden; }
   .lab-strat:nth-child(odd) { border-right: 1px solid var(--line); }
 }
 @media (max-width: 560px) {
-  .lab-top { padding: 8px 16px; gap: 12px; }
+  /* The header wraps to five rows here; sticky, it would cover a third of the screen. */
+  .lab-top { position: relative; padding: 8px 16px; gap: 12px; }
+  .lab-tour { margin-left: auto; }
   .lab-title { border-left: 0; padding-left: 0; }
   .lab-controls { gap: 10px 14px; }
   .lab-field:first-child { width: 100%; }
@@ -1083,6 +1094,16 @@ html.lab-open { overflow: hidden; }
 .attr-note { margin: 0; padding: 10px 12px; font-family: var(--sans); font-size: 12px; line-height: 1.5; color: var(--dim); }
 .attr-table + .attr-note { border-top: 1px solid var(--line); }
 .attr-table:has(tbody:empty) { display: none; }
+@media (max-width: 560px) {
+  /* Too narrow for a readable OHLC line beside the intervals and overlays;
+     the live price stays on the axis tag. */
+  #chart-legend { display: none; }
+}
+@media (max-width: 560px) {
+  /* Numbers first on a phone: the in-cell bars go, so all five columns fit. */
+  .attr-vol, .attr-pnl-track { display: none; }
+  .attr-table th, .attr-table td { padding-left: 6px; padding-right: 6px; }
+}
 
 /* ---------------------------------------------------------- tuning ---- */
 

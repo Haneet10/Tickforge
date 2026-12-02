@@ -11,6 +11,9 @@ export class Depth {
   private span = 40;
   private top = 1000;
   private hoverX: number | null = null;
+  private legendHtml = '';
+  private legendAt = 0;
+  private legendHover = false;
   private up = cssVar('--up');
   private down = cssVar('--down');
   private line = cssVar('--line');
@@ -149,6 +152,14 @@ export class Depth {
       ctx.fill();
       legend = `${buying ? 'Buying' : 'Selling'} <b>${qty(cum)}</b> moves it to <b class="${buying ? 'up' : 'down'}">${px(Math.round(price))}</b>`;
     }
-    if (this.legend.innerHTML !== legend) this.legend.innerHTML = legend;
+    // Totals change on nearly every frame; read at 4 Hz they stay legible.
+    // A hover readout follows the pointer at once.
+    const at = performance.now();
+    if (legend !== this.legendHtml && (this.hoverX !== null || this.legendHover || at - this.legendAt >= 250)) {
+      this.legend.innerHTML = legend;
+      this.legendHtml = legend;
+      this.legendAt = at;
+    }
+    this.legendHover = this.hoverX !== null;
   }
 }
