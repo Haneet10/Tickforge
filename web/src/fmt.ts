@@ -13,13 +13,23 @@ export function qty(n: number): string {
   return int.format(Math.round(n));
 }
 
-/** Compact quantity: 1,234 -> 1,234, 12,345 -> 12.3K, 3,400,000 -> 3.40M. */
+const COMPACT_UNITS = [
+  [1e3, 1, 'K'],
+  [1e6, 2, 'M'],
+] as const;
+
+/**
+ * Compact quantity: 1,234 -> 1,234, 12,345 -> 12.3K, 3,400,000 -> 3.40M.
+ * Units are picked after rounding, so 999,990 reads "1.00M", not "1000.0K".
+ */
 export function compact(n: number): string {
-  const a = Math.abs(n);
-  if (a >= 1e9) return (n / 1e9).toFixed(2) + 'B';
-  if (a >= 1e6) return (n / 1e6).toFixed(2) + 'M';
-  if (a >= 1e4) return (n / 1e3).toFixed(1) + 'K';
-  return int.format(Math.round(n));
+  const whole = Math.round(n) || 0; // no "-0"
+  if (Math.abs(whole) < 1e4) return int.format(whole);
+  for (const [scale, digits, suffix] of COMPACT_UNITS) {
+    const shown = (n / scale).toFixed(digits);
+    if (Math.abs(Number(shown)) < 1000) return shown + suffix;
+  }
+  return (n / 1e9).toFixed(2) + 'B';
 }
 
 /** Money from ticks x shares, with sign: "+$12.40" / "−$3.10". */

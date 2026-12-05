@@ -14,6 +14,16 @@ describe('fmt', () => {
     expect(compact(2.5e9)).toBe('2.50B');
   });
 
+  it('picks the compact unit after rounding', () => {
+    expect(compact(9_999.4)).toBe('9,999');
+    expect(compact(9_999.6)).toBe('10.0K');
+    expect(compact(999_949)).toBe('999.9K');
+    expect(compact(999_990)).toBe('1.00M');
+    expect(compact(-999_999)).toBe('-1.00M');
+    expect(compact(999_996_000)).toBe('1.00B');
+    expect(compact(-0.3)).toBe('0');
+  });
+
   it('signs money and hides sub-cent noise', () => {
     expect(money(1240)).toBe('+$12.40');
     expect(money(-310)).toBe('−$3.10');
