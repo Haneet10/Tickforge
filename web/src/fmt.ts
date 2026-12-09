@@ -9,8 +9,9 @@ export function px(ticks: number): string {
   return two.format(ticks * TICK);
 }
 
+/** Whole-share quantity: 1234.6 -> "1,235". Small negatives read "0", not "-0". */
 export function qty(n: number): string {
-  return int.format(Math.round(n));
+  return int.format(Math.round(n) || 0);
 }
 
 const COMPACT_UNITS = [

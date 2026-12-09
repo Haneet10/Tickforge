@@ -5,6 +5,8 @@ describe('fmt', () => {
   it('formats prices and quantities', () => {
     expect(px(10025)).toBe('100.25');
     expect(qty(1234.6)).toBe('1,235');
+    expect(qty(-0.3)).toBe('0');
+    expect(qty(-2.6)).toBe('-3');
   });
 
   it('compacts large quantities only', () => {
