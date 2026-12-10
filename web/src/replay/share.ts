@@ -3,13 +3,12 @@
 import type { App } from '../app';
 import { h } from '../dom';
 import { openModal } from '../ui/overlays';
-import { clockUs, orderCount, shareUrl, type SessionLog } from './log';
+import { clockUs, orderCount, otherActionCount, shareUrl, type SessionLog } from './log';
 
 export async function openShare(app: App, watch: (log: SessionLog) => void): Promise<void> {
   const log = app.currentLog();
   const url = await shareUrl(log);
   const orders = orderCount(log);
-  const other = log.actions.length - orders - (log.actions[0]?.a[0] === 'D' && log.actions[0].t === 0 ? 1 : 0);
 
   const input = h('input.share-url', { type: 'text', readonly: true, value: url, 'aria-label': 'Replay link', spellcheck: 'false' });
   const copyBtn = h('button.btn.share-copy', { type: 'button' }, 'Copy link');
@@ -36,7 +35,7 @@ export async function openShare(app: App, watch: (log: SessionLog) => void): Pro
       h('div.share-facts',
         fact('Session', clockUs(log.length)),
         fact('Orders', String(orders)),
-        fact('Other actions', String(Math.max(0, other))),
+        fact('Other actions', String(otherActionCount(log))),
         fact('Seed', String(log.seed))),
       h('div.share-row', input, copyBtn),
       note,

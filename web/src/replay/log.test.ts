@@ -3,7 +3,7 @@ import type { Engine } from '../engine';
 import { applyToEngine, SCENARIO_RUNS } from './apply';
 import { SCENARIOS } from '../app';
 import {
-  type Action, clockUs, decode, encode, fromWire, LogError, MAX_LENGTH_US, orderCount, type SessionLog, shareUrl, toWire, truncate,
+  type Action, clockUs, decode, encode, fromWire, LogError, MAX_LENGTH_US, orderCount, otherActionCount, type SessionLog, shareUrl, toWire, truncate,
 } from './log';
 
 const b64url = (text: string) =>
@@ -109,6 +109,14 @@ describe('log helpers', () => {
 
   it('counts orders, not settings', () => {
     expect(orderCount(sample)).toBe(3); // M, L, T
+  });
+
+  it('counts other actions without the opening dial snapshot', () => {
+    expect(otherActionCount(sample)).toBe(8); // 12 actions - 3 orders - the t = 0 dials
+    // dials moved later in the session are a real action
+    const moved = { ...sample, actions: [{ t: 5, a: ['D', 1, 1, 1, 1, 1, 0] as Action }] };
+    expect(otherActionCount(moved)).toBe(1);
+    expect(otherActionCount({ ...sample, actions: [] })).toBe(0);
   });
 
   it('formats session time', () => {

@@ -77,6 +77,16 @@ export function orderCount(log: SessionLog): number {
   return log.actions.reduce((n, x) => n + (x.a[0] === 'L' || x.a[0] === 'M' || x.a[0] === 'T' ? 1 : 0), 0);
 }
 
+/**
+ * Counts everything else the person did: cancels, bots, scenarios, dials.
+ * The dial snapshot every log opens with at t = 0 is setup, not an action.
+ */
+export function otherActionCount(log: SessionLog): number {
+  const first = log.actions[0];
+  const setup = first?.a[0] === 'D' && first.t === 0 ? 1 : 0;
+  return Math.max(0, log.actions.length - orderCount(log) - setup);
+}
+
 // -------------------------------------------------------------- wire ----
 //
 // JSON with times as deltas (they are mostly small), deflated and base64url
