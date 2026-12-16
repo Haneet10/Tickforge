@@ -3,7 +3,7 @@ import type { Engine } from '../engine';
 import { applyToEngine, SCENARIO_RUNS } from './apply';
 import { SCENARIOS } from '../app';
 import {
-  type Action, clockUs, decode, encode, fromWire, LogError, MAX_LENGTH_US, orderCount, otherActionCount, type SessionLog, shareUrl, toWire, truncate,
+  type Action, clockUs, decode, encode, fromWire, LogError, MAX_ACTIONS, MAX_LENGTH_US, orderCount, otherActionCount, type SessionLog, shareUrl, toWire, truncate,
 } from './log';
 
 const b64url = (text: string) =>
@@ -89,6 +89,28 @@ describe('damaged and hostile links', () => {
     expect(bad((w) => (w.a[2][3] = '10012'))).toThrow(/Action 3 is damaged/);
     expect(bad((w) => (w.a[2][0] = -5))).toThrow(/Action 3 is damaged/);
     expect(bad((w) => (w.a[2][3] = Infinity))).toThrow(LogError);
+  });
+
+  it('rejects a bad warm-up and more actions than a link may hold', () => {
+    expect(bad((w) => (w.w = -1))).toThrow(/invalid warm-up/);
+    expect(bad((w) => (w.w = 7201))).toThrow(/invalid warm-up/);
+    expect(bad((w) => (w.w = NaN))).toThrow(/invalid warm-up/);
+    expect(bad((w) => (w.a = Array.from({ length: MAX_ACTIONS + 1 }, () => [0, 'XA'])))).toThrow(/too many actions/);
+    expect(bad((w) => (w.a = Array.from({ length: MAX_ACTIONS }, () => [0, 'XA'])))).not.toThrow();
+  });
+
+  it('rejects a damaged watched strategy but tolerates a missing label or latency', () => {
+    const st = () => [0, 600, 1, 0.4, [0.1, 1.5, 30, 200, 1000], 23.24, 'maker', 0.05];
+    const watched = (mutate: (s: any[]) => void) => bad((w) => { w.st = st(); mutate(w.st); });
+    expect(watched(() => {})()).toMatchObject({ watch: { strategy: 0, duration: 600, latency: 0.05, label: 'maker' } });
+    expect(watched((s) => (s[0] = 0.5))).toThrow(/strategy in this session is damaged/);
+    expect(watched((s) => (s[4] = [1, 2, 3, 4, 5, 6]))).toThrow(/strategy in this session is damaged/);
+    expect(watched((s) => (s[4] = [1, 'x']))).toThrow(/strategy in this session is damaged/);
+    expect(watched((s) => (s[7] = 3))).toThrow(/strategy in this session is damaged/);
+    expect(watched((s) => (s[7] = -0.1))).toThrow(/strategy in this session is damaged/);
+    const plain = watched((s) => { s[5] = null; s[6] = null; s.length = 7; })();
+    expect(plain.watch).toEqual({ strategy: 0, duration: 600, scenario: 1, scenarioAt: 0.4, params: [0.1, 1.5, 30, 200, 1000] });
+    expect(watched((s) => (s[6] = 'x'.repeat(200)))().watch?.label).toHaveLength(80);
   });
 
   it('turns garbage into a readable error, never an exception from deep inside', async () => {
