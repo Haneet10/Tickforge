@@ -98,14 +98,16 @@ export class ReplayBar {
       const p = this.player;
       if (!p) return;
       const step = e.shiftKey ? BIG_STEP_US : STEP_US;
-      let t = -1;
+      // null means "not a slider key"; a step back past the start is still a
+      // real move and clamps to 0 below instead of being ignored.
+      let t: number | null = null;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') t = p.cursor - step;
       else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') t = p.cursor + step;
       else if (e.key === 'PageDown') t = p.cursor - BIG_STEP_US;
       else if (e.key === 'PageUp') t = p.cursor + BIG_STEP_US;
       else if (e.key === 'Home') t = 0;
       else if (e.key === 'End') t = p.length;
-      if (t < 0 && e.key !== 'Home') return;
+      if (t === null) return;
       e.preventDefault();
       this.queueSeek(clamp(t, 0, p.length));
     });
