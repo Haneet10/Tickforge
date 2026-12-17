@@ -99,7 +99,14 @@ export class Ticket {
   private routeRow(): HTMLElement {
     const group = h('div.seg-group.route-seg', { role: 'group', 'aria-label': 'Order latency' });
     this.latBtns = LATENCIES.map((ms) => {
-      const b = h('button.seg', { type: 'button', 'aria-pressed': String(ms === 0), title: ms ? `Orders and cancels reach the exchange ${ms} ms after you send them` : 'Co-located: orders arrive instantly' }, ms ? `${ms}` : '0');
+      // The visible label is a bare number; the unit lives in the heading, which
+      // a screen reader does not repeat per button, so name each one in full.
+      const b = h('button.seg', {
+        type: 'button',
+        'aria-pressed': String(ms === 0),
+        'aria-label': ms ? `${ms} milliseconds` : '0 milliseconds, co-located',
+        title: ms ? `Orders and cancels reach the exchange ${ms} ms after you send them` : 'Co-located: orders arrive instantly',
+      }, String(ms));
       b.addEventListener('click', () => this.app.setLatency(ms));
       group.append(b);
       return b;
