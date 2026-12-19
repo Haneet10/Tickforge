@@ -1,7 +1,7 @@
 // Order ticket: build an order, see what it will cost before sending it.
 import type { App } from '../app';
 import { $, h, setText } from '../dom';
-import { Side, Tif, type Level } from '../engine';
+import { Side, TICK, Tif, type Level } from '../engine';
 import { money, px, qty } from '../fmt';
 
 type Kind = 'limit' | 'market' | 'twap';
@@ -121,11 +121,11 @@ export class Ticket {
     return Number.isFinite(v) && v > 0 ? Math.min(v, 100_000) : 0;
   }
   private priceTicks(): number {
-    return Math.round(Number(this.priceIn.value) * 100);
+    return Math.round(Number(this.priceIn.value) / TICK);
   }
   private setPrice(ticks: number): void {
     if (!(ticks > 0)) return;
-    this.priceIn.value = (ticks / 100).toFixed(2);
+    this.priceIn.value = (ticks * TICK).toFixed(2);
     this.priceTouched = true;
     this.refresh();
   }
@@ -175,7 +175,7 @@ export class Ticket {
     const buying = this.side === Side.Buy;
     if (!this.priceTouched && document.activeElement !== this.priceIn) {
       const def = buying ? s.bid : s.ask;
-      if (def > 0) this.priceIn.value = (def / 100).toFixed(2);
+      if (def > 0) this.priceIn.value = (def * TICK).toFixed(2);
     }
     const q = this.qty();
     const opposite = buying ? app.asks : app.bids;

@@ -2,6 +2,7 @@
 import './style.css';
 import { App, SCENARIOS } from './app';
 import { $, h, setText } from './dom';
+import { TICK } from './engine';
 import { clock, compact, pct, px, qty, signed } from './fmt';
 import { Chart } from './ui/chart';
 import { Depth } from './ui/depth';
@@ -233,7 +234,7 @@ async function main(): Promise<void> {
     const lastCls = `q-last ${lastTone.push(s.last)}`;
     if (el.last.className !== lastCls) el.last.className = lastCls;
     const change = s.last - s.open;
-    setText(el.chg, `${signed(change / 100, 2)}  ${pct(change / s.open)}`);
+    setText(el.chg, `${signed(change * TICK, 2)}  ${pct(change / s.open)}`);
     el.chg.className = `q-chg ${change >= 0 ? 'up' : 'down'}`;
     setText(el.bid, s.bid ? `${px(s.bid)} × ${compact(s.bidQty)}` : '—');
     setText(el.ask, s.ask ? `${px(s.ask)} × ${compact(s.askQty)}` : '—');
