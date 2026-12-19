@@ -67,6 +67,14 @@ export class History {
     this.halted[i] = b[o + 7];
   }
 
+  /** Running price x volume and volume through second i, from the bar already set there. */
+  private accumulate(i: number): void {
+    // Typical price is a fine stand-in for per-trade VWAP at one-second resolution.
+    const typical = (this.high[i] + this.low[i] + this.close[i]) / 3;
+    this.cumPV[i] = (i ? this.cumPV[i - 1] : 0) + typical * this.volume[i];
+    this.cumV[i] = (i ? this.cumV[i - 1] : 0) + this.volume[i];
+  }
+
   append(bars: Int32Array, samples: Float32Array): void {
     const count = bars.length / BAR_FIELDS;
     this.grow(this.n + count + 1);
@@ -80,10 +88,7 @@ export class History {
       this.position[i] = samples[s + 3];
       this.botBid[i] = samples[s + 6];
       this.botAsk[i] = samples[s + 7];
-      // Typical price is a fine stand-in for per-trade VWAP at one-second resolution.
-      const typical = (this.high[i] + this.low[i] + this.close[i]) / 3;
-      this.cumPV[i] = (i ? this.cumPV[i - 1] : 0) + typical * this.volume[i];
-      this.cumV[i] = (i ? this.cumV[i - 1] : 0) + this.volume[i];
+      this.accumulate(i);
     }
     this.n += count;
   }
@@ -99,9 +104,7 @@ export class History {
     this.position[i] = position;
     this.botBid[i] = botBid;
     this.botAsk[i] = botAsk;
-    const typical = (this.high[i] + this.low[i] + this.close[i]) / 3;
-    this.cumPV[i] = (i ? this.cumPV[i - 1] : 0) + typical * this.volume[i];
-    this.cumV[i] = (i ? this.cumV[i - 1] : 0) + this.volume[i];
+    this.accumulate(i);
   }
 
   /** Session VWAP up to and including second i. */
