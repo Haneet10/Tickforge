@@ -177,6 +177,24 @@ TEST("book: reduce keeps queue position") {
   CHECK(b.check_invariants());
 }
 
+TEST("book: reduce refuses ids that are gone, stale or out of range") {
+  OrderBook b;
+  const OrderId gone = b.submit(limit(1, Side::Buy, 9990, 40)).id;
+  CHECK(b.cancel(gone));
+  CHECK(!b.reduce(gone, 10));  // cancelled
+  // The new order reuses the slot; the old id must not touch it.
+  const OrderId reused = b.submit(limit(2, Side::Buy, 9990, 40)).id;
+  CHECK(!b.reduce(gone, 10));
+  CHECK_EQ(b.qty_at(9990), 40);
+  CHECK(!b.reduce(OrderBook::kSlotMask, 10));  // slot never allocated
+  // A partly filled order can be reduced below what is left, not to it.
+  b.submit(market(3, Side::Sell, 15));
+  CHECK(!b.reduce(reused, 25));
+  CHECK(b.reduce(reused, 5));
+  CHECK_EQ(b.qty_at(9990), 5);
+  CHECK(b.check_invariants());
+}
+
 TEST("book: self-trade prevention cancels the resting order") {
   OrderBook b;
   const OrderId own = b.submit(limit(1, Side::Sell, 10000, 30)).id;
