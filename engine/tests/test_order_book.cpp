@@ -125,6 +125,26 @@ TEST("book: fill-or-kill is all or nothing") {
   CHECK(!b.has_ask());
 }
 
+TEST("book: fill-or-kill does not count the taker's own resting orders") {
+  // Self-trade prevention would cancel those orders rather than fill against
+  // them, so they must not make an unfillable FOK look fillable.
+  OrderBook b;
+  b.submit(limit(2, Side::Sell, 10000, 20));  // the taker's own offer
+  b.submit(limit(1, Side::Sell, 10000, 30));
+  b.submit(limit(1, Side::Sell, 10001, 30));
+  CHECK_EQ(b.available(Side::Buy, 10001, 2, 1000), 60);
+  CHECK_EQ(b.available(Side::Buy, 10000, 2, 1000), 30);  // stops at the limit
+  CHECK_EQ(b.available(Side::Buy, 10001, 9, 1000), 80);
+  Result r = b.submit(limit(2, Side::Buy, 10001, 61, TimeInForce::FOK));
+  CHECK_EQ(r.reject, Reject::Unfillable);
+  CHECK_EQ(b.qty_at(10000), 50);  // nothing touched, own order included
+  r = b.submit(limit(2, Side::Buy, 10001, 60, TimeInForce::FOK));
+  CHECK_EQ(r.status, Status::Filled);
+  CHECK_EQ(b.stp_cancels().size(), 1u);
+  CHECK(!b.has_ask());
+  CHECK(b.check_invariants());
+}
+
 TEST("book: post-only orders refuse to take liquidity") {
   OrderBook b;
   b.submit(limit(1, Side::Sell, 10000, 30));
