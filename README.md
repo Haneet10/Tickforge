@@ -122,7 +122,7 @@ The matching engine is about 2,400 lines of C++17 with no dependencies.
 | Throughput, native | 38 million order operations per second on one core |
 | Latency, native | 26 ns mean, 56 ns median, 148 ns at the 99th percentile |
 | Throughput, in the browser | 5 to 9 million simulated messages per second (shown live in the status bar) |
-| WebAssembly module | 96 KB, no generated JavaScript glue |
+| WebAssembly module | About 113 KB, no generated JavaScript glue |
 | Tests | 75 engine tests (4 million checks) under AddressSanitizer and UndefinedBehaviorSanitizer, plus 41 browser-side unit tests |
 | The page | Market running about 0.2 s after navigation, 276 KB transferred, steady 60 fps at 1× and 64×, no element updating more than 5 times a second |
 

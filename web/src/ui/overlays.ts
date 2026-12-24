@@ -68,7 +68,7 @@ export function openAbout(app: App): void {
   const w = app.warmup;
   const rate = w.messages / Math.max(0.001, w.ms / 1000);
   const wasm = performance.getEntriesByType('resource').find((r) => r.name.endsWith('.wasm')) as PerformanceResourceTiming | undefined;
-  const size = wasm?.decodedBodySize ? `${(wasm.decodedBodySize / 1024).toFixed(0)} KB` : '81 KB';
+  const size = wasm?.decodedBodySize ? `${(wasm.decodedBodySize / 1024).toFixed(0)} KB` : '113 KB';
   openModal({
     title: 'How Tickforge works',
     wide: true,
@@ -77,14 +77,15 @@ export function openAbout(app: App): void {
       h('div.fact-grid',
         fact('Engine speed, measured here', `${(rate / 1e6).toFixed(1)}M msg/s`, `When this page loaded, it simulated ${Math.round(w.seconds / 60)} minutes of trading (${qty(w.messages)} orders, cancels and fills) in ${w.ms.toFixed(0)} ms.`),
         fact('Matching engine', size, 'The whole exchange: order book, matching, traders and analytics. No JavaScript glue code.'),
-        fact('Native benchmark', '37M orders/s', '27 nanoseconds per order on a desktop CPU. Add, cancel and match are all constant time.'),
-        fact('Correctness', '3.9M checks', 'The engine is fuzzed against a slow, obviously correct reference book. They must agree on every fill.')),
+        fact('Native benchmark', '38M ops/s', '26 nanoseconds per order operation on average, on one core of a cloud virtual machine. Add, cancel and match are all constant time.'),
+        fact('Correctness', '4M checks', 'The engine is fuzzed against a slow, obviously correct reference book. They must agree on every fill.')),
       h('ul',
         h('li', h('b', 'Price-time priority.'), ' Best price trades first. At the same price, whoever arrived first. Limit, market, IOC, FOK and post-only orders, with self-trade prevention.'),
         h('li', h('b', 'Prices emerge.'), ' No agent is told what the price should be. Market makers quote, retail flow pays the spread, value traders lean against mispricing, momentum traders chase, and informed traders pick off stale quotes.'),
         h('li', h('b', 'Deterministic.'), ' A market is a pure function of its seed and what you do. The same seed replays the same market, which is how the challenge compares you with a bot on equal terms.'),
         h('li', h('b', 'Honest accounting.'), ' Your P&L is split exactly into spread captured, inventory moves and fees. Markouts show whether the people trading with you knew more than you did.')),
       h('p', 'Built by Haneet Singh, Mechanical Engineering at the University of Waterloo. The source, the tests and a write-up of the design are on GitHub.'),
+      h('p.fine', 'A simulated market for learning and demonstration. No real money, securities or market data are involved, and nothing here is financial advice. No cookies or analytics: your best challenge score and whether you have seen the tours are kept in this browser only.'),
     ],
     actions: [
       { label: 'View the source', run: () => window.open(($('link-github') as HTMLAnchorElement).href, '_blank', 'noopener') },
@@ -209,7 +210,7 @@ export class Tour {
     const bar = h('div.tour-bar', ...this.steps.map((_, k) => h(k <= this.i ? 'i.on' : 'i')));
     this.card.replaceChildren(
       bar,
-      h('h4', step.title),
+      h('h3', step.title),
       h('p', step.text),
       h('div.foot',
         h('span.steps', `${this.i + 1} / ${this.steps.length}`),
